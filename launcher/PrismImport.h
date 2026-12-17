@@ -25,13 +25,20 @@
 #include "InstanceTask.h"
 
 /**
- * Bringing data over from an existing Prism Launcher installation: its instances, their icons and its accounts.
- * Nothing in the Prism Launcher folder is changed; everything is copied.
+ * Bringing data over from an existing Prism Launcher, PolyMC or MultiMC installation: its instances, their icons and its
+ * accounts. They all store their data the same way. Nothing in the other launcher's folder is changed; everything is copied.
  */
 namespace PrismImport {
 
-/** The usual data folder of Prism Launcher for this user, or an empty string when there is none. */
-QString defaultDataDir();
+enum class Source { Prism, PolyMC, MultiMC };
+
+inline const QList<Source> allSources = { Source::Prism, Source::PolyMC, Source::MultiMC };
+
+/** Name of the launcher, for showing. */
+QString sourceName(Source source);
+
+/** The usual data folder of the launcher for this user, or an empty string when there is none. */
+QString defaultDataDir(Source source = Source::Prism);
 
 /** True if the folder looks like the data folder of Prism Launcher (or a launcher like it). */
 bool isDataDir(const QString& dataDir);
@@ -60,7 +67,7 @@ bool importAccounts(const QString& dataDir);
 class InstanceImportTask : public InstanceTask {
     Q_OBJECT
    public:
-    explicit InstanceImportTask(InstanceEntry entry);
+    explicit InstanceImportTask(InstanceEntry entry, Source source = Source::Prism);
 
    protected:
     void executeTask() override;
@@ -70,6 +77,7 @@ class InstanceImportTask : public InstanceTask {
     void copyFinished();
 
     InstanceEntry m_entry;
+    Source m_source;
     QFuture<bool> m_copyFuture;
     QFutureWatcher<bool> m_copyWatcher;
 };

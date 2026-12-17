@@ -280,10 +280,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // OSX magic.
     setUnifiedTitleAndToolBarOnMac(true);
 
-    // Import from Prism Launcher: File menu, Add Instance dropdown and the empty-area context menu
+    // Import from another launcher (Prism Launcher, PolyMC, MultiMC): File menu, Add Instance dropdown and the empty-area context menu
     {
-        m_importPrismAction = new QAction(QIcon::fromTheme("copy"), tr("Import from &Prism Launcher..."), this);
-        m_importPrismAction->setToolTip(tr("Copy instances and accounts from an existing Prism Launcher installation"));
+        m_importPrismAction = new QAction(QIcon::fromTheme("copy"), tr("Import from Another &Launcher..."), this);
+        m_importPrismAction->setToolTip(tr("Copy instances and accounts from Prism Launcher, PolyMC or MultiMC"));
         connect(m_importPrismAction, &QAction::triggered, this, &MainWindow::importFromPrism);
 
         const auto fileActions = ui->fileMenu->actions();
@@ -915,13 +915,15 @@ void MainWindow::importFromPrism()
         return;
     }
     const auto dataDir = dialog.dataDir();
+    const auto source = dialog.source();
+    const auto sourceName = PrismImport::sourceName(source);
 
     QStringList done;
     if (dialog.importAccounts()) {
         if (PrismImport::importAccounts(dataDir)) {
-            done << tr("The accounts of Prism Launcher were copied.");
+            done << tr("The accounts of %1 were copied.").arg(sourceName);
         } else {
-            CustomMessageBox::selectable(this, tr("Accounts not copied"), tr("The accounts of Prism Launcher could not be copied."),
+            CustomMessageBox::selectable(this, tr("Accounts not copied"), tr("The accounts of %1 could not be copied.").arg(sourceName),
                                          QMessageBox::Warning)
                 ->exec();
         }
@@ -929,11 +931,11 @@ void MainWindow::importFromPrism()
 
     const auto instances = dialog.selectedInstances();
     if (!instances.isEmpty()) {
-        auto job = makeShared<ConcurrentTask>(tr("Importing from Prism Launcher"), 2);
+        auto job = makeShared<ConcurrentTask>(tr("Importing from %1").arg(sourceName), 2);
         int copied = 0;
         for (const auto& entry : instances) {
             PrismImport::importIcon(dataDir, entry.iconKey);
-            Task::Ptr task(APPLICATION->instances()->wrapInstanceTask(new PrismImport::InstanceImportTask(entry)));
+            Task::Ptr task(APPLICATION->instances()->wrapInstanceTask(new PrismImport::InstanceImportTask(entry, source)));
             connect(task.get(), &Task::succeeded, this, [&copied] { copied++; });
             job->addTask(task);
         }
@@ -942,7 +944,7 @@ void MainWindow::importFromPrism()
     }
 
     if (!done.isEmpty()) {
-        CustomMessageBox::selectable(this, tr("Import from Prism Launcher"), done.join('\n'), QMessageBox::Information)->show();
+        CustomMessageBox::selectable(this, tr("Import from %1").arg(sourceName), done.join('\n'), QMessageBox::Information)->show();
     }
 }
 

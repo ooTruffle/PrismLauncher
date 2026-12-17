@@ -88,15 +88,55 @@ QHash<QString, QString> readGroups(const QString& dataDir, const QString& instDi
 }
 }  // namespace
 
-QString defaultDataDir()
+QString sourceName(Source source)
 {
-    // this launcher keeps its data in <AppData>/<name>, so Prism Launcher's is next to it
-    const auto ours = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    const auto dir = QDir::cleanPath(FS::PathCombine(ours, "..", "..", "PrismLauncher"));
-    if (QDir::cleanPath(APPLICATION->dataRoot()) == dir || !isDataDir(dir)) {
-        return {};
+    switch (source) {
+        case Source::PolyMC:
+            return "PolyMC";
+        case Source::MultiMC:
+            return "MultiMC";
+        case Source::Prism:
+        default:
+            return "Prism Launcher";
     }
-    return dir;
+}
+
+QString defaultDataDir(Source source)
+{
+    // this launcher keeps its data in <AppData>/<name>, so the others' are next to it
+    const auto ours = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    auto sibling = [&ours](const QString& name) { return QDir::cleanPath(FS::PathCombine(ours, "..", "..", name)); };
+    const auto home = QDir::homePath();
+
+    QStringList candidates;
+    switch (source) {
+        case Source::Prism:
+            candidates << sibling("PrismLauncher");
+#if defined(Q_OS_LINUX)
+            candidates << FS::PathCombine(home, ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
+#endif
+            break;
+        case Source::PolyMC:
+            candidates << sibling("PolyMC");
+#if defined(Q_OS_LINUX)
+            candidates << FS::PathCombine(home, ".var/app/org.polymc.PolyMC/data/PolyMC");
+#endif
+            break;
+        case Source::MultiMC:
+            // MultiMC is portable on Windows: its data is next to MultiMC.exe, wherever that was unpacked
+#if defined(Q_OS_LINUX)
+            candidates << FS::PathCombine(home, ".local/share/multimc") << FS::PathCombine(home, ".multimc");
+#elif defined(Q_OS_MACOS)
+            candidates << sibling("MultiMC");
+#endif
+            break;
+    }
+    for (const auto& dir : candidates) {
+        if (QDir::cleanPath(APPLICATION->dataRoot()) != dir && isDataDir(dir)) {
+            return dir;
+        }
+    }
+    return {};
 }
 
 bool isDataDir(const QString& dataDir)
@@ -157,13 +197,13 @@ bool importAccounts(const QString& dataDir)
     const auto target = FS::PathCombine(APPLICATION->dataRoot(), "accounts.json");
     QFile::remove(target);
     if (!QFile::copy(source, target)) {
-        qWarning() << "Could not copy the accounts of Prism Launcher from" << source;
+        qWarning() << "Could not copy the accounts from" << source;
         return false;
     }
     return accounts->loadList();
 }
 
-InstanceImportTask::InstanceImportTask(InstanceEntry entry) : m_entry(std::move(entry))
+InstanceImportTask::InstanceImportTask(InstanceEntry entry, Source source) : m_entry(std::move(entry)), m_source(source)
 {
     setName(m_entry.name);
     setIcon(m_entry.iconKey);
@@ -172,7 +212,7 @@ InstanceImportTask::InstanceImportTask(InstanceEntry entry) : m_entry(std::move(
 
 void InstanceImportTask::executeTask()
 {
-    setStatus(tr("Copying %1 from Prism Launcher...").arg(m_entry.name));
+    setStatus(tr("Copying %1 from %2...").arg(m_entry.name, sourceName(m_source)));
     m_copyFuture = QtConcurrent::run(QThreadPool::globalInstance(), [this] {
         FS::copy copy(m_entry.path, m_stagingPath);
         copy(true);

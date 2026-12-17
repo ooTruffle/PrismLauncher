@@ -23,12 +23,13 @@
 #include "PrismImport.h"
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
 
-/** Lets the user pick which instances (and whether the accounts) to copy from a Prism Launcher installation. */
+/** Lets the user pick which instances (and whether the accounts) to copy from Prism Launcher, PolyMC or MultiMC. */
 class ImportPrismDialog : public QDialog {
     Q_OBJECT
 
@@ -36,13 +37,17 @@ class ImportPrismDialog : public QDialog {
     explicit ImportPrismDialog(QWidget* parent = nullptr);
 
     QString dataDir() const;
+    PrismImport::Source source() const;
     QList<PrismImport::InstanceEntry> selectedInstances() const;
     bool importAccounts() const;
 
    private:
     void loadFolder();
+    void sourceChanged();
     void updateOkButton();
 
+    QComboBox* m_source;
+    QLabel* m_pathLabel;
     QLineEdit* m_pathEdit;
     QLabel* m_statusLabel;
     QListWidget* m_list;

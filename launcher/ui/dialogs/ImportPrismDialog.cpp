@@ -18,6 +18,7 @@
 #include "ImportPrismDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -28,6 +29,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "Application.h"
 #include "BuildConfig.h"
 #include "FileSystem.h"
@@ -36,21 +39,38 @@
 
 ImportPrismDialog::ImportPrismDialog(QWidget* parent) : QDialog(parent)
 {
-    setWindowTitle(tr("Import from Prism Launcher"));
+    setWindowTitle(tr("Import from Another Launcher"));
     resize(560, 520);
 
     auto* layout = new QVBoxLayout(this);
 
-    auto* intro = new QLabel(tr("Copy instances from Prism Launcher into %1. Nothing in Prism Launcher is changed or removed.")
+    auto* intro = new QLabel(tr("Copy instances from Prism Launcher, PolyMC or MultiMC into %1. Nothing in the other launcher is "
+                                "changed or removed.")
                                  .arg(BuildConfig.LAUNCHER_DISPLAYNAME),
                              this);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
+    auto* sourceRow = new QHBoxLayout();
+    sourceRow->addWidget(new QLabel(tr("Launcher:"), this));
+    m_source = new QComboBox(this);
+    // start with the first launcher that is installed
+    int firstFound = -1;
+    for (auto source : PrismImport::allSources) {
+        m_source->addItem(PrismImport::sourceName(source), static_cast<int>(source));
+        if (firstFound < 0 && !PrismImport::defaultDataDir(source).isEmpty()) {
+            firstFound = m_source->count() - 1;
+        }
+    }
+    m_source->setCurrentIndex(std::max(firstFound, 0));
+    sourceRow->addWidget(m_source, 1);
+    layout->addLayout(sourceRow);
+
     auto* pathRow = new QHBoxLayout();
-    pathRow->addWidget(new QLabel(tr("Prism Launcher folder:"), this));
-    m_pathEdit = new QLineEdit(PrismImport::defaultDataDir(), this);
-    m_pathEdit->setPlaceholderText(tr("The folder with prismlauncher.cfg and the instances folder"));
+    m_pathLabel = new QLabel(this);
+    pathRow->addWidget(m_pathLabel);
+    m_pathEdit = new QLineEdit(PrismImport::defaultDataDir(source()), this);
+    m_pathEdit->setPlaceholderText(tr("The folder with the launcher's .cfg file and the instances folder"));
     pathRow->addWidget(m_pathEdit, 1);
     auto* browse = new QPushButton(tr("Browse..."), this);
     pathRow->addWidget(browse);
@@ -82,13 +102,15 @@ ImportPrismDialog::ImportPrismDialog(QWidget* parent) : QDialog(parent)
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(browse, &QPushButton::clicked, this, [this] {
-        auto dir = QFileDialog::getExistingDirectory(this, tr("Choose the Prism Launcher folder"), m_pathEdit->text());
+        auto dir =
+            QFileDialog::getExistingDirectory(this, tr("Choose the %1 folder").arg(PrismImport::sourceName(source())), m_pathEdit->text());
         if (!dir.isEmpty()) {
             m_pathEdit->setText(QDir::toNativeSeparators(dir));
             loadFolder();
         }
     });
     connect(m_pathEdit, &QLineEdit::editingFinished, this, &ImportPrismDialog::loadFolder);
+    connect(m_source, &QComboBox::currentIndexChanged, this, &ImportPrismDialog::sourceChanged);
     auto setAll = [this](Qt::CheckState state) {
         for (int i = 0; i < m_list->count(); i++) {
             m_list->item(i)->setCheckState(state);
@@ -99,6 +121,19 @@ ImportPrismDialog::ImportPrismDialog(QWidget* parent) : QDialog(parent)
     connect(m_list, &QListWidget::itemChanged, this, &ImportPrismDialog::updateOkButton);
     connect(m_accounts, &QCheckBox::toggled, this, &ImportPrismDialog::updateOkButton);
 
+    m_pathLabel->setText(tr("%1 folder:").arg(PrismImport::sourceName(source())));
+    loadFolder();
+}
+
+PrismImport::Source ImportPrismDialog::source() const
+{
+    return static_cast<PrismImport::Source>(m_source->currentData().toInt());
+}
+
+void ImportPrismDialog::sourceChanged()
+{
+    m_pathLabel->setText(tr("%1 folder:").arg(PrismImport::sourceName(source())));
+    m_pathEdit->setText(QDir::toNativeSeparators(PrismImport::defaultDataDir(source())));
     loadFolder();
 }
 
@@ -107,13 +142,20 @@ void ImportPrismDialog::loadFolder()
     m_list->clear();
     m_instances.clear();
 
+    const auto name = PrismImport::sourceName(source());
     const auto dir = dataDir();
     if (dir.isEmpty()) {
-        m_statusLabel->setText(
-            tr("Prism Launcher wasn't found in its usual place. Choose its folder with Browse "
-               "(in Prism Launcher: Folders > Launcher Root)."));
+        if (source() == PrismImport::Source::MultiMC) {
+            m_statusLabel->setText(
+                tr("Choose the MultiMC folder with Browse: the folder MultiMC was unpacked to, with multimc.cfg "
+                   "and the instances folder (in MultiMC: Folders > View Launcher Root)."));
+        } else {
+            m_statusLabel->setText(tr("%1 wasn't found in its usual place. Choose its folder with Browse "
+                                      "(in %1: Folders > Launcher Root).")
+                                       .arg(name));
+        }
     } else if (!PrismImport::isDataDir(dir)) {
-        m_statusLabel->setText(tr("This folder doesn't look like the folder of Prism Launcher: it has no prismlauncher.cfg or instances."));
+        m_statusLabel->setText(tr("This folder doesn't look like the folder of %1: it has no .cfg file or instances.").arg(name));
     } else {
         m_instances = PrismImport::listInstances(dir);
         for (const auto& entry : m_instances) {
@@ -123,16 +165,22 @@ void ImportPrismDialog::loadFolder()
             item->setIcon(APPLICATION->icons()->getIcon(entry.iconKey));
             item->setToolTip(entry.path);
         }
-        m_statusLabel->setText(m_instances.isEmpty() ? tr("Prism Launcher has no instances in this folder.")
+        m_statusLabel->setText(m_instances.isEmpty() ? tr("%1 has no instances in this folder.").arg(name)
                                                      : tr("Found %n instance(s). Untick the ones you don't want.", "", m_instances.size()));
     }
 
     // accounts are only copied into an empty list, so none of the accounts here are lost
     const bool haveAccounts = APPLICATION->accounts()->count() > 0;
     const bool sourceAccounts = !dir.isEmpty() && QFileInfo::exists(FS::PathCombine(dir, "accounts.json"));
-    m_accounts->setEnabled(sourceAccounts && !haveAccounts);
-    m_accounts->setChecked(sourceAccounts && !haveAccounts);
-    m_accounts->setToolTip(haveAccounts ? tr("You already have accounts here. Add more in Accounts > Manage Accounts.") : QString());
+    // other launchers sign in to Microsoft as a different app, their sign-ins can't be refreshed here
+    const bool sameApp = source() == PrismImport::Source::Prism;
+    m_accounts->setEnabled(sameApp && sourceAccounts && !haveAccounts);
+    m_accounts->setChecked(sameApp && sourceAccounts && !haveAccounts);
+    if (!sameApp) {
+        m_accounts->setToolTip(tr("Sign-ins from %1 can't be used here. Sign in again in Accounts > Manage Accounts.").arg(name));
+    } else {
+        m_accounts->setToolTip(haveAccounts ? tr("You already have accounts here. Add more in Accounts > Manage Accounts.") : QString());
+    }
 
     updateOkButton();
 }
