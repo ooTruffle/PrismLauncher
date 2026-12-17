@@ -240,6 +240,7 @@ class MainWindow : public QMainWindow {
 
     void runModalTask(Task* task);
     void instanceFromInstanceTask(InstanceTask* task);
+    void importFromPrism();
 
     void handleInstanceRename(const QString& before, const QString& after);
 
@@ -255,6 +256,7 @@ class MainWindow : public QMainWindow {
     QAction* m_instanceToolBarTopSeparator = nullptr;
     QAction* m_instanceInfoWidget = nullptr;
     QAction* m_catSeparator = nullptr;
+    QAction* m_importPrismAction = nullptr;
     EditableLabel* m_nameLabel = nullptr;
     QToolButton* helpMenuButton = nullptr;
     KonamiCode* secretEventFilter = nullptr;

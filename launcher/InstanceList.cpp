@@ -1162,6 +1162,10 @@ bool InstanceList::commitStagedInstance(const QString& path, const InstanceTask&
                 return false;
             }
 
+            // load the saved groups first, or loading them later would drop this instance's group
+            if (!m_groupsLoaded) {
+                loadGroupList();
+            }
             m_instanceGroupIndex[instID] = groupName;
             increaseGroupCount(groupName);
             m_instanceRootDirMap[instID] = targetDir;

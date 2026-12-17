@@ -131,6 +131,9 @@
 
 #include "InstanceCopyTask.h"
 #include "InstanceDirUpdate.h"
+#include "PrismImport.h"
+#include "tasks/ConcurrentTask.h"
+#include "ui/dialogs/ImportPrismDialog.h"
 
 #include "Json.h"
 
@@ -276,6 +279,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     updateMainToolBar();
     // OSX magic.
     setUnifiedTitleAndToolBarOnMac(true);
+
+    // Import from Prism Launcher: File menu, Add Instance dropdown and the empty-area context menu
+    {
+        m_importPrismAction = new QAction(QIcon::fromTheme("copy"), tr("Import from &Prism Launcher..."), this);
+        m_importPrismAction->setToolTip(tr("Copy instances and accounts from an existing Prism Launcher installation"));
+        connect(m_importPrismAction, &QAction::triggered, this, &MainWindow::importFromPrism);
+
+        const auto fileActions = ui->fileMenu->actions();
+        const auto addIndex = fileActions.indexOf(ui->actionAddInstance);
+        ui->fileMenu->insertAction(addIndex >= 0 && addIndex + 1 < fileActions.size() ? fileActions.at(addIndex + 1) : nullptr,
+                                   m_importPrismAction);
+
+        if (auto* addButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionAddInstance))) {
+            auto* addMenu = new QMenu(addButton);
+            addMenu->addAction(ui->actionAddInstance);
+            addMenu->addAction(m_importPrismAction);
+            addButton->setMenu(addMenu);
+            addButton->setPopupMode(QToolButton::MenuButtonPopup);
+        }
+    }
 
     // Global shortcuts
     {
@@ -552,6 +575,7 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actions.removeFirst();
         actions.removeLast();
         actions.removeLast();
+        actions.removeAll(m_importPrismAction);
 
         actions.prepend(ui->actionChangeInstIcon);
         actions.prepend(ui->actionRenameInstance);
@@ -580,6 +604,7 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
         actions.prepend(actionSep);
         actions.prepend(actionVoid);
         actions.append(actionCreateInstance);
+        actions.append(m_importPrismAction);
         if (!group.isNull()) {
             auto* actionDeleteGroup = new QAction(tr("&Delete group"), menu);
             connect(actionDeleteGroup, &QAction::triggered, this, [this, group] { deleteGroup(group); });
@@ -881,6 +906,44 @@ void MainWindow::instanceFromInstanceTask(InstanceTask* rawTask)
 {
     unique_qobject_ptr<Task> task(APPLICATION->instances()->wrapInstanceTask(rawTask));
     runModalTask(task.get());
+}
+
+void MainWindow::importFromPrism()
+{
+    ImportPrismDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto dataDir = dialog.dataDir();
+
+    QStringList done;
+    if (dialog.importAccounts()) {
+        if (PrismImport::importAccounts(dataDir)) {
+            done << tr("The accounts of Prism Launcher were copied.");
+        } else {
+            CustomMessageBox::selectable(this, tr("Accounts not copied"), tr("The accounts of Prism Launcher could not be copied."),
+                                         QMessageBox::Warning)
+                ->exec();
+        }
+    }
+
+    const auto instances = dialog.selectedInstances();
+    if (!instances.isEmpty()) {
+        auto job = makeShared<ConcurrentTask>(tr("Importing from Prism Launcher"), 2);
+        int copied = 0;
+        for (const auto& entry : instances) {
+            PrismImport::importIcon(dataDir, entry.iconKey);
+            Task::Ptr task(APPLICATION->instances()->wrapInstanceTask(new PrismImport::InstanceImportTask(entry)));
+            connect(task.get(), &Task::succeeded, this, [&copied] { copied++; });
+            job->addTask(task);
+        }
+        runModalTask(job.get());
+        done << tr("%n instance(s) copied.", "", copied);
+    }
+
+    if (!done.isEmpty()) {
+        CustomMessageBox::selectable(this, tr("Import from Prism Launcher"), done.join('\n'), QMessageBox::Information)->show();
+    }
 }
 
 void MainWindow::on_actionCopyInstance_triggered()

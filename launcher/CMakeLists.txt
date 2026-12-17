@@ -43,6 +43,8 @@ set(CORE_SOURCES
     InstanceCopyPrefs.cpp
     InstanceCopyTask.h
     InstanceCopyTask.cpp
+    PrismImport.h
+    PrismImport.cpp
     InstanceImportTask.h
     InstanceImportTask.cpp
 
@@ -1052,6 +1054,8 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/ProfileSetupDialog.cpp
     ui/dialogs/ProfileSetupDialog.h
     ui/dialogs/CopyInstanceDialog.cpp
+    ui/dialogs/ImportPrismDialog.h
+    ui/dialogs/ImportPrismDialog.cpp
     ui/dialogs/CopyInstanceDialog.h
     ui/dialogs/CreateShortcutDialog.cpp
     ui/dialogs/CreateShortcutDialog.h
