@@ -961,11 +961,11 @@ void MainWindow::processURLs(QList<QUrl> urls)
                     extra_info.insert("pack_id", packId);
                     addInstance(url.toString(), extra_info);
                 } else {
-                    CustomMessageBox::selectable(
-                        this, tr("Error"),
-                        tr("Unsupported Modrinth link.\n\nPrism Launcher currently only supports modpack links such as "
-                           "modrinth://modpack/fabulously-optimized."),
-                        QMessageBox::Critical)
+                    CustomMessageBox::selectable(this, tr("Error"),
+                                                 tr("Unsupported Modrinth link.\n\n%1 currently only supports modpack links such as "
+                                                    "modrinth://modpack/fabulously-optimized.")
+                                                     .arg(BuildConfig.LAUNCHER_DISPLAYNAME),
+                                                 QMessageBox::Critical)
                         ->show();
                 }
                 continue;
