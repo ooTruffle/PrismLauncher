@@ -378,6 +378,55 @@ class GitHubProviderTest : public QObject {
         QCOMPARE(ModPlatform::gitHubRepoFromDownloadUrls(urls), QString("Owner/CoolMod"));
     }
 
+    void oneClientUpdates()
+    {
+        OneClient::PackState state;
+        state.channel = OneClient::Channel::Nightly;
+        state.mcVersion = "1.8.9";
+        state.loader = "ornithe";
+        state.bundles = { { "1.8.9", "ornithe", "/b/PvP.mrpack", "aaa" },
+                          { "1.8.9", "ornithe", "/b/QoL.mrpack", "bbb" },
+                          { "1.8.9", "ornithe", "/b/Old.mrpack", "ccc" } };
+        state.bundleNames = { "PvP", "QoL", "Old" };
+        state.files = { { "mods/a.jar", "111" } };
+        state.overrides = { { "config/a.cfg", "222" } };
+        state.offeredOptional = { "mods/opt.jar", "mods/opt2.jar" };
+        state.chosenOptional = { "mods/opt.jar" };
+
+        auto copy = OneClient::PackState::fromJson(state.toJson());
+        QCOMPARE(copy.channel, OneClient::Channel::Nightly);
+        QCOMPARE(copy.mcVersion, QString("1.8.9"));
+        QCOMPARE(copy.bundles.size(), 3);
+        QCOMPARE(copy.bundles[1].remotePath, QString("/b/QoL.mrpack"));
+        QCOMPARE(copy.bundles[1].sha1, QString("bbb"));
+        QCOMPARE(copy.bundleNames, state.bundleNames);
+        QCOMPARE(copy.files, state.files);
+        QCOMPARE(copy.overrides, state.overrides);
+        QCOMPARE(copy.offeredOptional, state.offeredOptional);
+        QCOMPARE(copy.chosenOptional, state.chosenOptional);
+
+        QList<OneClient::GameVersion> catalog = {
+            { "1.21.1", "fabric", { { "1.21.1", "fabric", "/b/PvP.mrpack", "zzz" } } },
+            { "1.8.9",
+              "ornithe",
+              { { "1.8.9", "ornithe", "/b/PvP.mrpack", "AAA" },
+                { "1.8.9", "ornithe", "/b/QoL.mrpack", "bbb2" },
+                { "1.8.9", "ornithe", "/b/New.mrpack", "ddd" } } },
+        };
+        auto changes = OneClient::compareBundles(state, catalog);
+        QVERIFY(changes.hasUpdate());
+        QCOMPARE(changes.changed, QStringList({ "/b/QoL.mrpack" }));  // the checksum's case doesn't matter
+        QCOMPARE(changes.removed, QStringList({ "/b/Old.mrpack" }));
+        QCOMPARE(changes.latest.size(), 2);
+        QCOMPARE(changes.latest[1].sha1, QString("bbb2"));
+        QCOMPARE(changes.added.size(), 1);
+        QCOMPARE(changes.added[0].remotePath, QString("/b/New.mrpack"));
+
+        state.bundles.removeLast();
+        state.bundles[1].sha1 = "bbb2";
+        QVERIFY(!OneClient::compareBundles(state, catalog).hasUpdate());
+    }
+
     void oneClientCatalog()
     {
         auto data = R"({"versions": {

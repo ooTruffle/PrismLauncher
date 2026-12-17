@@ -10,6 +10,7 @@
 #include "modplatform/modrinth/ModrinthAPI.h"
 
 #include "modplatform/flame/FlameAPI.h"
+#include "modplatform/oneclient/OneClientBundles.h"
 
 #include "ui/pages/BasePage.h"
 
@@ -156,4 +157,28 @@ class FlameManagedPackPage final : public ManagedPackPage {
     Task::Ptr m_fetchJob = nullptr;
 
     ModPlatform::IndexedPack m_pack;
+};
+
+/** Updates an instance made from OneClient bundles when Polyfrost publishes new versions of them. */
+class OneClientManagedPackPage final : public ManagedPackPage {
+    Q_OBJECT
+
+   public:
+    OneClientManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent = nullptr);
+    ~OneClientManagedPackPage() override = default;
+
+    void parseManagedPack() override;
+    QString url() const override { return "https://polyfrost.org/projects/oneclient"; }
+
+   public slots:
+    void suggestVersion() override;
+    void update() override;
+
+   private:
+    void showChanges();
+
+    Task::Ptr m_fetchJob = nullptr;
+    std::optional<OneClient::PackState> m_state;
+    QList<OneClient::GameVersion> m_catalog;
+    OneClient::BundleChanges m_changes;
 };

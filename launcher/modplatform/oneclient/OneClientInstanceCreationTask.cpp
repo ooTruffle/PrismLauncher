@@ -17,7 +17,10 @@
 
 #include "OneClientInstanceCreationTask.h"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
@@ -35,6 +38,7 @@
 #include "modplatform/EnsureMetadataTask.h"
 #include "modplatform/github/GitHubEnsureMetadataTask.h"
 #include "modplatform/helpers/GitHubHelpers.h"
+#include "modplatform/packwiz/Packwiz.h"
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
 #include "net/Request.h"
@@ -68,11 +72,34 @@ QString componentForLoader(const QString& loader)
     }
     return {};
 }
+
+QString sha1OfFile(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QFile::ReadOnly)) {
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData(&file);
+    return hash.result().toHex();
+}
 }  // namespace
 
-InstanceCreationTask::InstanceCreationTask(GameVersion version, QList<Bundle> bundles, QWidget* parent)
-    : m_version(std::move(version)), m_bundles(std::move(bundles)), m_parent(parent)
+InstanceCreationTask::InstanceCreationTask(GameVersion version, QList<Bundle> bundles, QWidget* parent, Channel channel)
+    : m_version(std::move(version)), m_bundles(std::move(bundles)), m_parent(parent), m_channel(channel)
 {}
+
+void InstanceCreationTask::setUpdateOf(MinecraftInstance* instance)
+{
+    m_oldInstance = instance;
+    m_oldState.reset();
+    if (instance) {
+        if (auto state = loadPackState(instance->instanceRoot())) {
+            m_oldState = state.value();
+            m_channel = state->channel;
+        }
+    }
+}
 
 InstanceCreationTask::~InstanceCreationTask()
 {
@@ -121,6 +148,10 @@ void InstanceCreationTask::executeTask()
     if (!collectFiles() || !extractOverrides()) {
         return;
     }
+    recordOverrides();
+    if (m_oldInstance) {
+        prepareUpdate();
+    }
 
     if (m_loader == "ornithe") {
         fetchOrnitheSetup();
@@ -157,10 +188,16 @@ bool InstanceCreationTask::collectFiles()
         }
     }
 
-    // ask about the optional files that are still optional after merging the bundles
+    // ask about the optional files that are still optional after merging the bundles; when updating, only about new ones
     QStringList optionalPaths;
     for (const auto& file : optional) {
-        if (m_files[byPath[file.path]].disabled) {
+        if (!m_files[byPath[file.path]].disabled) {
+            continue;
+        }
+        m_state.offeredOptional << file.path;
+        if (m_oldState && m_oldState->offeredOptional.contains(file.path)) {
+            m_files[byPath[file.path]].disabled = !m_oldState->chosenOptional.contains(file.path);
+        } else {
             optionalPaths << file.path;
         }
     }
@@ -172,6 +209,11 @@ bool InstanceCreationTask::collectFiles()
         }
         for (const auto& path : dialog.getResult()) {
             m_files[byPath[path]].disabled = false;
+        }
+    }
+    for (const auto& path : m_state.offeredOptional) {
+        if (!m_files[byPath[path]].disabled) {
+            m_state.chosenOptional << path;
         }
     }
 
@@ -200,6 +242,84 @@ bool InstanceCreationTask::extractOverrides()
         }
     }
     return true;
+}
+
+void InstanceCreationTask::recordOverrides()
+{
+    const QDir root(FS::PathCombine(m_stagingPath, ROOT));
+    QDirIterator it(root.absolutePath(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const auto path = it.next();
+        m_state.overrides.insert(root.relativeFilePath(path), sha1OfFile(path));
+    }
+}
+
+void InstanceCreationTask::prepareUpdate()
+{
+    const auto oldRoot = m_oldInstance->gameRoot();
+    const QDir oldDir(oldRoot);
+    const QDir stagingRoot(FS::PathCombine(m_stagingPath, ROOT));
+    auto existsInOld = [&oldDir](const QString& path) {
+        return QFile::exists(oldDir.absoluteFilePath(path)) || QFile::exists(oldDir.absoluteFilePath(path + ".disabled"));
+    };
+
+    QSet<QString> unchangedPaths;
+    for (auto& file : m_files) {
+        // keep bundle files the user turned off turned off
+        if (QFile::exists(oldDir.absoluteFilePath(file.path + ".disabled")) && !QFile::exists(oldDir.absoluteFilePath(file.path))) {
+            file.disabled = true;
+        }
+        const auto oldSha1 = m_oldState ? m_oldState->files.value(file.path) : QString();
+        if (!oldSha1.isEmpty() && oldSha1.compare(file.sha1, Qt::CaseInsensitive) == 0 && existsInOld(file.path)) {
+            file.unchanged = true;
+            unchangedPaths.insert(file.path);
+        }
+    }
+
+    // bundle files that are gone or changed go away, with their metadata
+    if (m_oldState) {
+        for (auto it = m_oldState->files.begin(); it != m_oldState->files.end(); ++it) {
+            if (unchangedPaths.contains(it.key())) {
+                continue;
+            }
+            scheduleToDelete(m_parent, oldDir, it.key(), true);
+            scheduleMetadataRemoval(oldRoot, it.key());
+        }
+    }
+
+    // overrides (mostly configs) only replace the user's copy when the bundle changed them
+    for (auto it = m_state.overrides.begin(); it != m_state.overrides.end(); ++it) {
+        if (!QFile::exists(oldDir.absoluteFilePath(it.key()))) {
+            continue;
+        }
+        const auto oldSha1 = m_oldState ? m_oldState->overrides.value(it.key()) : QString();
+        if (oldSha1.isEmpty() || oldSha1 == it.value()) {
+            QFile::remove(stagingRoot.absoluteFilePath(it.key()));
+        }
+    }
+
+    setOverride(true, m_oldInstance->id());
+}
+
+void InstanceCreationTask::scheduleMetadataRemoval(const QString& gameRoot, const QString& relPath)
+{
+    const auto folder = relPath.section('/', 0, 0);
+    if (!s_indexedFolders.contains(folder)) {
+        return;
+    }
+    const auto fileName = relPath.section('/', -1);
+    const QDir indexDir(FS::PathCombine(gameRoot, folder, ".index"));
+    for (const auto& entry : indexDir.entryList({ "*.pw.toml" }, QDir::Files)) {
+        auto slug = entry.chopped(QString(".pw.toml").size());
+        auto mod = Packwiz::V1::getIndexForMod(indexDir, slug);
+        auto name = mod.filename;
+        if (name.endsWith(".disabled")) {
+            name.chop(QString(".disabled").size());
+        }
+        if (mod.isValid() && name == fileName) {
+            m_filesToRemove << indexDir.absoluteFilePath(entry);
+        }
+    }
 }
 
 // --- Ornithe -----------------------------------------------------------------------------------------------------
@@ -411,7 +531,12 @@ void InstanceCreationTask::createInstance()
 {
     setStatus(tr("Creating instance..."));
 
-    auto instanceSettings = std::make_unique<INISettingsObject>(FS::PathCombine(m_stagingPath, "instance.cfg"));
+    const auto configPath = FS::PathCombine(m_stagingPath, "instance.cfg");
+    if (m_oldInstance) {
+        // keep the instance's settings (Java, memory, ...)
+        QFile::copy(FS::PathCombine(m_oldInstance->instanceRoot(), "instance.cfg"), configPath);
+    }
+    auto instanceSettings = std::make_unique<INISettingsObject>(configPath);
     m_instance = std::make_unique<MinecraftInstance>(m_globalSettings, std::move(instanceSettings), m_stagingPath);
 
     auto* components = m_instance->getPackProfile();
@@ -435,6 +560,24 @@ void InstanceCreationTask::createInstance()
         m_instance->setIconKey(m_instIcon);
     }
     m_instance->setName(name());
+
+    QStringList versionNames;
+    QCryptographicHash versionHash(QCryptographicHash::Sha1);
+    for (const auto& bundle : m_bundles) {
+        versionHash.addData(bundle.ref.remotePath.toUtf8());
+        versionHash.addData(bundle.ref.sha1.toUtf8());
+        if (!bundle.versionId.isEmpty() && !versionNames.contains(bundle.versionId)) {
+            versionNames << bundle.versionId;
+        }
+    }
+    const auto packId = QString("%1/%2").arg(m_mcVersion, m_version.loader);
+    const auto packName = QString("OneClient %1").arg(m_mcVersion);
+    const auto versionId = QString(versionHash.result().toHex().left(12));
+    m_instance->setManagedPack("oneclient", packId, packName, versionId, versionNames.join(", "));
+    if (m_oldInstance) {
+        // the instance already loaded in the launcher shows the new version right away
+        m_oldInstance->setManagedPack("oneclient", packId, packName, versionId, versionNames.join(", "));
+    }
     m_instance->saveNow();
 
     downloadMods();
@@ -447,6 +590,9 @@ void InstanceCreationTask::downloadMods()
     const auto root = FS::PathCombine(m_stagingPath, ROOT);
     const auto rootUrl = QUrl::fromLocalFile(root);
     for (auto& file : m_files) {
+        if (file.unchanged) {
+            continue;
+        }
         auto relPath = FS::RemoveInvalidPathChars(file.path);
         if (file.disabled) {
             relPath += ".disabled";
@@ -498,7 +644,7 @@ void InstanceCreationTask::writeMetadata()
 
     for (const auto& file : m_files) {
         const auto folder = file.path.section('/', 0, 0);
-        if (!s_indexedFolders.contains(folder)) {
+        if (file.unchanged || !s_indexedFolders.contains(folder)) {
             continue;
         }
         auto fileName = file.path.section('/', -1);
@@ -567,6 +713,29 @@ void InstanceCreationTask::finish()
         return;
     }
     setAbortable(false);
+
+    m_state.channel = m_channel;
+    m_state.mcVersion = m_mcVersion;
+    m_state.loader = m_version.loader;
+    m_state.bundles.clear();
+    m_state.bundleNames.clear();
+    for (const auto& bundle : m_bundles) {
+        m_state.bundles << bundle.ref;
+        m_state.bundleNames << bundle.displayName();
+    }
+    for (const auto& file : m_files) {
+        m_state.files.insert(file.path, file.sha1);
+    }
+    savePackState(m_stagingPath, m_state);
+
+    if (shouldOverride()) {
+        setStatus(tr("Removing old bundle files..."));
+        for (const auto& path : m_filesToRemove) {
+            if (QFile::exists(path) && !QFile::remove(path)) {
+                logWarning(tr("Could not remove %1").arg(path));
+            }
+        }
+    }
     downloadFiles(m_instance.get());
 }
 

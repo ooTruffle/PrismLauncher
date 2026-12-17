@@ -18,13 +18,16 @@
 #include "OneClientBundles.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 
 #include "Application.h"
+#include "FileSystem.h"
 #include "Version.h"
 #include "archive/ArchiveReader.h"
 #include "net/ChecksumValidator.h"
@@ -240,6 +243,127 @@ Result<Bundle> readBundle(const QString& archivePath, const BundleRef& ref)
     }
 
     return bundle;
+}
+
+QJsonObject PackState::toJson() const
+{
+    QJsonArray bundleArray;
+    for (qsizetype i = 0; i < bundles.size(); i++) {
+        bundleArray.append(QJsonObject{ { "path", bundles[i].remotePath }, { "sha1", bundles[i].sha1 }, { "name", bundleNames.value(i) } });
+    }
+    auto hashes = [](const QHash<QString, QString>& map) {
+        QJsonObject obj;
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            obj.insert(it.key(), it.value());
+        }
+        return obj;
+    };
+    return QJsonObject{
+        { "formatVersion", 1 },
+        { "channel", channel == Channel::Nightly ? "nightly" : "stable" },
+        { "mcVersion", mcVersion },
+        { "loader", loader },
+        { "bundles", bundleArray },
+        { "files", hashes(files) },
+        { "overrides", hashes(overrides) },
+        { "offeredOptional", QJsonArray::fromStringList(offeredOptional) },
+        { "chosenOptional", QJsonArray::fromStringList(chosenOptional) },
+    };
+}
+
+PackState PackState::fromJson(const QJsonObject& obj)
+{
+    PackState state;
+    state.channel = obj.value("channel").toString() == "nightly" ? Channel::Nightly : Channel::Stable;
+    state.mcVersion = obj.value("mcVersion").toString();
+    state.loader = obj.value("loader").toString();
+    for (const auto& value : obj.value("bundles").toArray()) {
+        const auto bundle = value.toObject();
+        state.bundles << BundleRef{ .mcVersion = state.mcVersion,
+                                    .loader = state.loader,
+                                    .remotePath = bundle.value("path").toString(),
+                                    .sha1 = bundle.value("sha1").toString() };
+        state.bundleNames << bundle.value("name").toString();
+    }
+    auto hashes = [](const QJsonObject& map) {
+        QHash<QString, QString> out;
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            out.insert(it.key(), it.value().toString());
+        }
+        return out;
+    };
+    state.files = hashes(obj.value("files").toObject());
+    state.overrides = hashes(obj.value("overrides").toObject());
+    for (const auto& value : obj.value("offeredOptional").toArray()) {
+        state.offeredOptional << value.toString();
+    }
+    for (const auto& value : obj.value("chosenOptional").toArray()) {
+        state.chosenOptional << value.toString();
+    }
+    return state;
+}
+
+Result<PackState> loadPackState(const QString& instanceRoot)
+{
+    QFile file(FS::PathCombine(instanceRoot, STATE_FILE));
+    if (!file.open(QFile::ReadOnly)) {
+        return std::unexpected(QCoreApplication::translate("OneClient", "This instance has no record of its OneClient bundles."));
+    }
+    QJsonParseError error;
+    auto doc = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+        return std::unexpected(QCoreApplication::translate("OneClient", "The record of this instance's OneClient bundles is damaged: %1")
+                                   .arg(error.errorString()));
+    }
+    return PackState::fromJson(doc.object());
+}
+
+bool savePackState(const QString& instanceRoot, const PackState& state)
+{
+    if (auto res = FS::write(FS::PathCombine(instanceRoot, STATE_FILE), QJsonDocument(state.toJson()).toJson()); !res) {
+        qWarning() << "Could not save the OneClient state:" << res.error();
+        return false;
+    }
+    return true;
+}
+
+BundleChanges compareBundles(const PackState& state, const QList<GameVersion>& catalog)
+{
+    BundleChanges changes;
+    const GameVersion* version = nullptr;
+    for (const auto& candidate : catalog) {
+        if (candidate.mcVersion == state.mcVersion && normalizeLoader(candidate.loader) == normalizeLoader(state.loader)) {
+            version = &candidate;
+            break;
+        }
+    }
+    QHash<QString, BundleRef> current;
+    if (version) {
+        for (const auto& ref : version->bundles) {
+            current.insert(ref.remotePath, ref);
+        }
+    }
+    QSet<QString> used;
+    for (const auto& old : state.bundles) {
+        used.insert(old.remotePath);
+        auto it = current.find(old.remotePath);
+        if (it == current.end()) {
+            changes.removed << old.remotePath;
+            continue;
+        }
+        if (!old.sha1.isEmpty() && it->sha1.compare(old.sha1, Qt::CaseInsensitive) != 0) {
+            changes.changed << old.remotePath;
+        }
+        changes.latest << *it;
+    }
+    if (version) {
+        for (const auto& ref : version->bundles) {
+            if (!used.contains(ref.remotePath)) {
+                changes.added << ref;
+            }
+        }
+    }
+    return changes;
 }
 
 MetaEntryPtr cacheEntry(const BundleRef& ref)

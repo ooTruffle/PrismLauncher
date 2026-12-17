@@ -30,12 +30,15 @@
 
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
 
 #include <optional>
+
+#include <QJsonObject>
 
 #include "Result.h"
 #include "net/HttpMetaCache.h"
@@ -120,6 +123,43 @@ struct Bundle {
 
 /** Reads the modrinth.index.json of a downloaded bundle archive. */
 Result<Bundle> readBundle(const QString& archivePath, const BundleRef& ref);
+
+/** File, in the instance root, that remembers what a OneClient instance was made from, so it can be updated. */
+inline constexpr auto STATE_FILE = "oneclient.json";
+
+/** What a OneClient instance was made from. */
+struct PackState {
+    Channel channel = Channel::Stable;
+    QString mcVersion;
+    QString loader;  // as written in the catalog
+    QList<BundleRef> bundles;
+    QStringList bundleNames;  // shown while the catalog loads
+    /** Files downloaded for the bundles (path relative to the game directory -> SHA-1). */
+    QHash<QString, QString> files;
+    /** Files extracted from the bundles' overrides (path relative to the game directory -> SHA-1). */
+    QHash<QString, QString> overrides;
+    /** Optional files that were offered, and those of them that were picked. */
+    QStringList offeredOptional;
+    QStringList chosenOptional;
+
+    QJsonObject toJson() const;
+    static PackState fromJson(const QJsonObject& obj);
+};
+
+Result<PackState> loadPackState(const QString& instanceRoot);
+bool savePackState(const QString& instanceRoot, const PackState& state);
+
+/** How the bundles of an instance compare to the catalog. */
+struct BundleChanges {
+    QList<BundleRef> latest;  // the instance's bundles as the catalog has them now (removed ones left out)
+    QStringList changed;      // remote paths of bundles that have a new archive
+    QStringList removed;      // remote paths of bundles that are no longer in the catalog
+    QList<BundleRef> added;   // bundles in the catalog that the instance doesn't use
+
+    bool hasUpdate() const { return !changed.isEmpty() || !removed.isEmpty(); }
+};
+
+BundleChanges compareBundles(const PackState& state, const QList<GameVersion>& catalog);
 
 /** Metacache entry of a bundle archive (validated by its SHA-1 before use). */
 MetaEntryPtr cacheEntry(const BundleRef& ref);

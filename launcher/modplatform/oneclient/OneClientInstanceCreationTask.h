@@ -42,10 +42,16 @@ class InstanceCreationTask final : public InstanceTask {
     Q_OBJECT
 
    public:
-    InstanceCreationTask(GameVersion version, QList<Bundle> bundles, QWidget* parent);
+    InstanceCreationTask(GameVersion version, QList<Bundle> bundles, QWidget* parent, Channel channel = Channel::Stable);
     ~InstanceCreationTask() override;
 
     bool abort() override;
+
+    /**
+     * Updates an existing OneClient instance instead of making a new one. Its settings, saves, the files the user added
+     * and the bundle files the user disabled are kept; bundle files that are gone or changed are replaced.
+     */
+    void setUpdateOf(MinecraftInstance* instance);
 
    protected:
     void executeTask() override;
@@ -57,10 +63,14 @@ class InstanceCreationTask final : public InstanceTask {
         QString sha512;
         QStringList downloads;
         bool disabled = false;
+        bool unchanged = false;  // when updating: already installed, nothing to do
     };
 
     bool collectFiles();
     bool extractOverrides();
+    void recordOverrides();
+    void prepareUpdate();
+    void scheduleMetadataRemoval(const QString& gameRoot, const QString& relPath);
     void fetchOrnitheSetup();
     void fetchOrnitheIntermediary();
     void fetchOrnitheLibraries();
@@ -75,6 +85,11 @@ class InstanceCreationTask final : public InstanceTask {
     GameVersion m_version;
     QList<Bundle> m_bundles;
     QWidget* m_parent = nullptr;
+    Channel m_channel;
+
+    MinecraftInstance* m_oldInstance = nullptr;
+    std::optional<PackState> m_oldState;
+    PackState m_state;
 
     QString m_mcVersion;
     QString m_loader;  // normalized loader name

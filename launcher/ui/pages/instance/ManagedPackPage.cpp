@@ -21,6 +21,8 @@
 #include "InstanceTask.h"
 #include "Markdown.h"
 #include "StringUtils.h"
+#include "modplatform/oneclient/OneClientInstanceCreationTask.h"
+#include "net/NetJob.h"
 
 #include "ui/InstanceWindow.h"
 #include "ui/dialogs/CustomMessageBox.h"
@@ -33,6 +35,9 @@ ManagedPackPage* ManagedPackPage::createPage(MinecraftInstance* inst, const QStr
     }
     if (type == "flame" && ((APPLICATION->capabilities() & Application::SupportsFlame) != 0U)) {
         return new FlameManagedPackPage(inst, nullptr, parent);
+    }
+    if (type == "oneclient") {
+        return new OneClientManagedPackPage(inst, nullptr, parent);
     }
 
     return new GenericManagedPackPage(inst, nullptr, parent);
@@ -123,11 +128,17 @@ QString ManagedPackPage::displayName() const
     if (type == "flame") {
         type = "CurseForge";
     }
+    if (type == "oneclient") {
+        return "OneClient";
+    }
     return type.replace(0, 1, type[0].toUpper());
 }
 
 QIcon ManagedPackPage::icon() const
 {
+    if (m_inst->getManagedPackType() == "oneclient") {
+        return QIcon::fromTheme("oneclient", QIcon::fromTheme("launcher"));
+    }
     return QIcon::fromTheme(m_inst->getManagedPackType());
 }
 
@@ -523,5 +534,172 @@ void ManagedPackPage::updatePack(const QUrl& url, bool trusted, const QString& v
 
     // Run our task then handle the result
     auto didSucceed = runUpdateTask(extracted);
+    onUpdateTaskCompleted(didSucceed);
+}
+
+// --- OneClient ---------------------------------------------------------------------------------------------------
+
+OneClientManagedPackPage::OneClientManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent)
+    : ManagedPackPage(inst, instanceWindow, parent)
+{
+    Q_ASSERT(inst->isManagedPack());
+    // bundles are updated as a whole, there is no file or URL to update from
+    ui->updateFromFileButton->hide();
+    ui->updateFromUrlButton->hide();
+    ui->updateToVersionLabel->setText(tr("Bundles:"));
+    connect(ui->updateButton, &QPushButton::clicked, this, &OneClientManagedPackPage::update);
+}
+
+void OneClientManagedPackPage::parseManagedPack()
+{
+    if (m_fetchJob && m_fetchJob->isRunning()) {
+        return;
+    }
+    ui->packOrigin->setText(tr("Website: <a href=%1>%2</a>    |    Minecraft %3, %4")
+                                .arg(url(), displayName(), m_inst->getManagedPackID().section('/', 0, 0),
+                                     OneClient::loaderDisplayName(m_inst->getManagedPackID().section('/', 1))));
+
+    auto state = OneClient::loadPackState(m_inst->instanceRoot());
+    if (!state) {
+        setFailState();
+        ui->changelogTextBrowser->setText(state.error());
+        return;
+    }
+    m_state = state.value();
+
+    ui->versionsComboBox->clear();
+    ui->versionsComboBox->addItem(tr("Checking for new bundles..."));
+    ui->updateButton->setText(tr("Checking..."));
+    ui->updateButton->setDisabled(true);
+
+    auto job = makeShared<NetJob>(tr("OneClient bundle catalog"), APPLICATION->network());
+    auto [action, response] = Net::Request::makeByteArray(OneClient::catalogUrl(m_state->channel));
+    job->addNetAction(action);
+    connect(job.get(), &NetJob::succeeded, this, [this, response] {
+        auto catalog = OneClient::parseCatalog(*response);
+        if (!catalog) {
+            setFailState();
+            ui->changelogTextBrowser->setText(catalog.error());
+            return;
+        }
+        m_catalog = catalog.value();
+        m_changes = OneClient::compareBundles(*m_state, m_catalog);
+        m_loaded = true;
+        showChanges();
+    });
+    connect(job.get(), &NetJob::failed, this, [this](const QString& reason) {
+        setFailState();
+        ui->changelogTextBrowser->setText(tr("Could not get the OneClient bundle catalog:\n%1").arg(reason));
+    });
+    m_fetchJob = job;
+    job->start();
+}
+
+void OneClientManagedPackPage::showChanges()
+{
+    auto nameOf = [this](const QString& remotePath) {
+        for (qsizetype i = 0; i < m_state->bundles.size(); i++) {
+            if (m_state->bundles[i].remotePath == remotePath && !m_state->bundleNames.value(i).isEmpty()) {
+                return m_state->bundleNames[i];
+            }
+        }
+        return OneClient::BundleRef{ .remotePath = remotePath }.guessedName();
+    };
+
+    ui->versionsComboBox->clear();
+    QString html;
+    if (m_changes.hasUpdate()) {
+        ui->versionsComboBox->addItem(tr("New bundle versions"));
+        html += "<h3>" + tr("Updates available") + "</h3><ul>";
+        for (const auto& path : m_changes.changed) {
+            html += "<li>" + tr("%1 has a new version").arg(nameOf(path).toHtmlEscaped()) + "</li>";
+        }
+        for (const auto& path : m_changes.removed) {
+            html += "<li>" + tr("%1 is no longer offered and will be removed").arg(nameOf(path).toHtmlEscaped()) + "</li>";
+        }
+        html += "</ul>";
+        html += "<p>" +
+                tr("Updating keeps your settings, worlds, the mods you added and the bundle mods you disabled. "
+                   "Configs are only replaced when the bundle changed them.") +
+                "</p>";
+    } else {
+        ui->versionsComboBox->addItem(tr("Up to date"));
+        html += "<h3>" + tr("Your bundles are up to date") + "</h3>";
+    }
+
+    html += "<p>" + tr("Installed bundles:") + "</p><ul>";
+    for (qsizetype i = 0; i < m_state->bundles.size(); i++) {
+        html += "<li>" + nameOf(m_state->bundles[i].remotePath).toHtmlEscaped() + "</li>";
+    }
+    html += "</ul>";
+    if (!m_changes.added.isEmpty()) {
+        html += "<p>" + tr("Other bundles for this version, which you can add by making a new OneClient instance:") + "</p><ul>";
+        for (const auto& ref : m_changes.added) {
+            html += "<li>" + ref.guessedName().toHtmlEscaped() + "</li>";
+        }
+        html += "</ul>";
+    }
+    ui->changelogTextBrowser->setHtml(html);
+    suggestVersion();
+}
+
+void OneClientManagedPackPage::suggestVersion()
+{
+    if (m_changes.hasUpdate()) {
+        ui->updateButton->setText(tr("Update Bundles"));
+        ui->updateButton->setDisabled(false);
+    } else {
+        ui->updateButton->setText(tr("Reinstall Bundles"));
+        ui->updateButton->setDisabled(!m_loaded || m_changes.latest.isEmpty());
+    }
+}
+
+void OneClientManagedPackPage::update()
+{
+    if (!m_state || m_changes.latest.isEmpty()) {
+        return;
+    }
+    auto response = CustomMessageBox::selectable(this, tr("Confirm Update"),
+                                                 tr("You are about to update the OneClient bundles of this instance.\n"
+                                                    "It is recommended to make a backup copy of the instance first.\n\n"
+                                                    "Are you sure?"),
+                                                 QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                        ->exec();
+    if (response != QMessageBox::Yes) {
+        return;
+    }
+
+    // download the new bundle archives (they are kept in the cache)
+    auto job = makeShared<NetJob>(tr("OneClient bundles"), APPLICATION->network());
+    for (const auto& ref : m_changes.latest) {
+        job->addNetAction(OneClient::makeBundleDownload(ref));
+    }
+    ProgressDialog downloadDialog(this);
+    if (downloadDialog.execWithTask(job.get()) != QDialog::Accepted || !job->wasSuccessful()) {
+        if (!job->failReason().isEmpty()) {
+            CustomMessageBox::selectable(this, tr("Error"), job->failReason(), QMessageBox::Critical)->show();
+        }
+        return;
+    }
+
+    QList<OneClient::Bundle> bundles;
+    for (const auto& ref : m_changes.latest) {
+        auto bundle = OneClient::readBundle(OneClient::cacheEntry(ref)->getFullPath(), ref);
+        if (!bundle) {
+            CustomMessageBox::selectable(this, tr("Error"), bundle.error(), QMessageBox::Critical)->show();
+            return;
+        }
+        bundles << bundle.value();
+    }
+
+    OneClient::GameVersion version{ .mcVersion = m_state->mcVersion, .loader = m_state->loader, .bundles = m_changes.latest };
+    auto* task = new OneClient::InstanceCreationTask(version, bundles, this, m_state->channel);
+    task->setUpdateOf(m_inst);
+    task->setName(m_inst->name());
+    task->setGroup(APPLICATION->instances()->getInstanceGroup(m_inst->id()));
+    task->setIcon(m_inst->iconKey());
+    task->setConfirmUpdate(false);
+
+    auto didSucceed = runUpdateTask(task);
     onUpdateTaskCompleted(didSucceed);
 }

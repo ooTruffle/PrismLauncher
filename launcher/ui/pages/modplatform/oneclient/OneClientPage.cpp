@@ -297,6 +297,7 @@ void OneClientPage::suggestCurrent()
         return;
     }
     const auto& version = m_versions[m_loadedVersion];
-    m_dialog->setSuggestedPack(QString("OneClient %1").arg(version.mcVersion), version.mcVersion,
-                               new OneClient::InstanceCreationTask(version, bundles, this));
+    m_dialog->setSuggestedPack(
+        QString("OneClient %1").arg(version.mcVersion), version.mcVersion,
+        new OneClient::InstanceCreationTask(version, bundles, this, static_cast<OneClient::Channel>(m_channel->currentData().toInt())));
 }
