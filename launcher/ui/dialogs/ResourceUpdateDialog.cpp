@@ -19,9 +19,12 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 
+#include "minecraft/mod/Mod.h"
 #include "modplatform/EnsureMetadataTask.h"
 #include "modplatform/flame/FlameCheckUpdate.h"
 #include "modplatform/github/GitHubCheckUpdate.h"
+#include "modplatform/github/GitHubEnsureMetadataTask.h"
+#include "modplatform/helpers/GitHubHelpers.h"
 #include "modplatform/modrinth/ModrinthCheckUpdate.h"
 
 #include <QClipboard>
@@ -42,7 +45,7 @@ ModPlatform::ResourceProvider next(ModPlatform::ResourceProvider p)
         case ModPlatform::ResourceProvider::MODRINTH:
             return ModPlatform::ResourceProvider::FLAME;
         case ModPlatform::ResourceProvider::FLAME:
-        case ModPlatform::ResourceProvider::GITHUB:  // GitHub metadata can't be found from a hash, it is never a first choice
+        case ModPlatform::ResourceProvider::GITHUB:  // after GitHub (looked up from the mod's own links), try Modrinth
             return ModPlatform::ResourceProvider::MODRINTH;
     }
 
@@ -332,6 +335,8 @@ auto ResourceUpdateDialog::ensureMetadata() -> bool
     QHash<QString, bool> shouldTryOthers;
     QList<Resource*> modrinthTmp;
     QList<Resource*> flameTmp;
+    // mods that name a GitHub repository in their own metadata are looked up there first, without asking
+    QHash<Resource*, QString> githubTmp;
 
     bool confirmRest = false;
     bool tryOthersRest = false;
@@ -358,6 +363,14 @@ auto ResourceUpdateDialog::ensureMetadata() -> bool
         if (candidate->status() != ResourceStatus::NoMetadata) {
             onMetadataEnsured(candidate);
             continue;
+        }
+
+        if (const auto* mod = dynamic_cast<const Mod*>(candidate)) {
+            const auto& details = mod->details();
+            if (auto repo = ModPlatform::gitHubRepoOfMod(details.source_url, details.homeurl, details.issue_tracker); !repo.isEmpty()) {
+                githubTmp.insert(candidate, repo);
+                continue;
+            }
         }
 
         if (skipRest) {
@@ -397,6 +410,16 @@ auto ResourceUpdateDialog::ensureMetadata() -> bool
         if (confirmed) {
             addToTmp(candidate, response.chosen);
         }
+    }
+
+    // prepare task for the mods with a GitHub repository; those not found there are searched for on Modrinth
+    if (!githubTmp.empty()) {
+        auto githubTask = makeShared<GitHubEnsureMetadataTask>(githubTmp, indexDir2);
+        connect(githubTask.get(), &GitHubEnsureMetadataTask::metadataReady, this,
+                [this](Resource* candidate) { onMetadataEnsured(candidate); });
+        connect(githubTask.get(), &GitHubEnsureMetadataTask::metadataFailed, this,
+                [this](Resource* candidate) { onMetadataFailed(candidate, true, ModPlatform::ResourceProvider::GITHUB); });
+        seq.addTask(githubTask);
     }
 
     // prepare task for the modrinth mods

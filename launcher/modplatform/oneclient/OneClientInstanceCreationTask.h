@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QList>
 #include <QStringList>
@@ -89,6 +90,8 @@ class InstanceCreationTask final : public InstanceTask {
 
     std::unique_ptr<MinecraftInstance> m_instance;
     QList<Resource*> m_modrinthResources;
+    QList<Resource*> m_githubResources;
+    QHash<Resource*, QString> m_githubRepos;
     Task::Ptr m_task;
 };
 

@@ -22,6 +22,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "minecraft/mod/tasks/LocalModParseTask.h"
 #include "modplatform/ModIndex.h"
 #include "modplatform/helpers/GitHubHelpers.h"
 #include "modplatform/oneclient/OneClientBundles.h"
@@ -121,6 +122,72 @@ class GitHubProviderTest : public QObject {
 
         // a file nothing matches
         QVERIFY(!ModPlatform::pickGitHubRelease(releases, "other.zip", "1.8.9", loaders, {}).has_value());
+    }
+
+    void repoFromUrl_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<QString>("repo");
+        QTest::newRow("repository") << "https://github.com/ooTruffle/ClientTag" << "ooTruffle/ClientTag";
+        QTest::newRow("trailing slash and .git") << "https://github.com/Owner/Some.Mod.git/" << "Owner/Some.Mod";
+        QTest::newRow("deep link") << "https://www.github.com/owner/repo/issues/12" << "owner/repo";
+        QTest::newRow("user page only") << "https://github.com/owner" << "";
+        QTest::newRow("github page") << "https://github.com/sponsors/owner" << "";
+        QTest::newRow("other host") << "https://gitlab.com/owner/repo" << "";
+        QTest::newRow("not a url") << "see the readme" << "";
+    }
+
+    void repoFromUrl()
+    {
+        QFETCH(QString, url);
+        QFETCH(QString, repo);
+        QCOMPARE(ModPlatform::gitHubRepoFromUrl(url), repo);
+    }
+
+    void repoOfMod()
+    {
+        // the sources link comes first, then the home page, then the issue tracker
+        QCOMPARE(ModPlatform::gitHubRepoOfMod("https://github.com/a/src", "https://github.com/a/home", ""), "a/src");
+        QCOMPARE(ModPlatform::gitHubRepoOfMod("", "https://modrinth.com/mod/x", "https://github.com/a/x/issues"), "a/x");
+        QCOMPARE(ModPlatform::gitHubRepoOfMod("", "https://modrinth.com/mod/x", ""), "");
+    }
+
+    void fabricSources()
+    {
+        const auto details = ModUtils::ReadFabricModInfo(
+            "{\"schemaVersion\": 1, \"id\": \"clienttag\", \"version\": \"1.2.14\", \"contact\": "
+            "{\"homepage\": \"https://modrinth.com/mod/clienttag\", \"sources\": \"https://github.com/ooTruffle/ClientTag\"}}");
+        QCOMPARE(details.source_url, "https://github.com/ooTruffle/ClientTag");
+        QCOMPARE(ModPlatform::gitHubRepoOfMod(details.source_url, details.homeurl, details.issue_tracker), "ooTruffle/ClientTag");
+    }
+
+    void findInstalledRelease()
+    {
+        QFile file(QFINDTESTDATA("testdata/GitHub/releases.json"));
+        QVERIFY(file.open(QFile::ReadOnly));
+        const auto releases = QJsonDocument::fromJson(file.readAll()).array();
+
+        // by digest, whatever the file is called now
+        auto asset = ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "renamed.jar", "ABCD", "");
+        QVERIFY(asset.has_value());
+        QCOMPARE(asset->tag, "1.0.0");
+        QCOMPARE(asset->assetName, "autotext-1.0.0+1.8.9.jar");
+
+        // by exact name, also when the mod is disabled; drafts don't count
+        asset = ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "autotext-1.2.0-beta.1+1.8.9.jar.disabled", "ff", "");
+        QVERIFY(asset.has_value());
+        QCOMPARE(asset->tag, "1.2.0-beta.1");
+        QVERIFY(!ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "autotext-2.0.0+1.8.9.jar", "", "").has_value());
+
+        // by version: the release tagged with the mod's version, with a file named like the installed one
+        asset = ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "AutoText-1.0.0.jar", "", "1.0.0");
+        QVERIFY(asset.has_value());
+        QCOMPARE(asset->tag, "1.0.0");
+        QCOMPARE(asset->assetName, "autotext-1.0.0+1.8.9.jar");
+
+        // nothing to go by
+        QVERIFY(!ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "AutoText-1.0.0.jar", "", "").has_value());
+        QVERIFY(!ModPlatform::findInstalledGitHubRelease(releases, "o/autotext", "AutoText-3.0.jar", "", "3.0").has_value());
     }
 
     void metadataRoundTrip()

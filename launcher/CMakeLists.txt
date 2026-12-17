@@ -496,6 +496,8 @@ set(API_SOURCES
 
     modplatform/github/GitHubCheckUpdate.h
     modplatform/github/GitHubCheckUpdate.cpp
+    modplatform/github/GitHubEnsureMetadataTask.h
+    modplatform/github/GitHubEnsureMetadataTask.cpp
 
     modplatform/helpers/ExportToModList.h
     modplatform/helpers/ExportToModList.cpp

@@ -225,6 +225,97 @@ std::optional<GitHubReleaseChoice> pickGitHubRelease(const QJsonArray& releases,
     return std::nullopt;
 }
 
+QString gitHubRepoFromUrl(const QString& url)
+{
+    const QUrl parsed(url.trimmed());
+    if (!parsed.isValid() || !parsed.scheme().startsWith("http")) {
+        return {};
+    }
+    const auto host = parsed.host().toLower();
+    if (host != "github.com" && host != "www.github.com") {
+        return {};
+    }
+    const auto parts = parsed.path().split('/', Qt::SkipEmptyParts);
+    if (parts.size() < 2) {
+        return {};
+    }
+    // first path parts that are pages of GitHub itself, not users or organizations
+    static const QStringList s_reserved = { "orgs",          "sponsors", "settings", "topics",     "features", "marketplace",
+                                            "apps",          "about",    "login",    "search",     "explore",  "collections",
+                                            "notifications", "pulls",    "issues",   "codespaces", "users" };
+    static const QRegularExpression s_owner("^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$");
+    static const QRegularExpression s_name("^[A-Za-z0-9._-]+$");
+    const auto& owner = parts.at(0);
+    auto name = parts.at(1);
+    if (name.endsWith(".git", Qt::CaseInsensitive)) {
+        name.chop(4);
+    }
+    if (s_reserved.contains(owner.toLower()) || !s_owner.match(owner).hasMatch() || !s_name.match(name).hasMatch() || name == "." ||
+        name == "..") {
+        return {};
+    }
+    return owner + '/' + name;
+}
+
+QString gitHubRepoOfMod(const QString& sourceUrl, const QString& homeUrl, const QString& issueTracker)
+{
+    for (const auto& url : { sourceUrl, homeUrl, issueTracker }) {
+        if (auto repo = gitHubRepoFromUrl(url); !repo.isEmpty()) {
+            return repo;
+        }
+    }
+    return {};
+}
+
+std::optional<GitHubReleaseAsset> findInstalledGitHubRelease(const QJsonArray& releases,
+                                                             const QString& repo,
+                                                             const QString& fileName,
+                                                             const QString& sha256,
+                                                             const QString& version)
+{
+    auto installedName = fileName;
+    if (installedName.endsWith(".disabled")) {
+        installedName.chop(QString(".disabled").size());
+    }
+    const auto digest = sha256.isEmpty() ? QString() : "sha256:" + sha256.toLower();
+
+    // the exact file: same digest, or same name
+    for (const auto& releaseValue : releases) {
+        const auto release = releaseValue.toObject();
+        if (release.value("draft").toBool()) {
+            continue;
+        }
+        for (const auto& assetValue : release.value("assets").toArray()) {
+            const auto asset = assetValue.toObject();
+            const auto name = asset.value("name").toString();
+            if ((!digest.isEmpty() && asset.value("digest").toString().toLower() == digest) || name == installedName) {
+                return GitHubReleaseAsset{ repo, release.value("tag_name").toString(), name };
+            }
+        }
+    }
+
+    // a release named after the installed version, with a file like the installed one
+    if (version.isEmpty()) {
+        return std::nullopt;
+    }
+    for (const auto& releaseValue : releases) {
+        const auto release = releaseValue.toObject();
+        if (release.value("draft").toBool()) {
+            continue;
+        }
+        const auto tag = release.value("tag_name").toString();
+        if (!containsMcVersion(tag, version) && !containsMcVersion(release.value("name").toString(), version)) {
+            continue;
+        }
+        const auto assets = release.value("assets").toArray();
+        const int index = pickGitHubReleaseAsset(assets, installedName, {}, {});
+        if (index >= 0) {
+            return GitHubReleaseAsset{ repo, tag, assets.at(index).toObject().value("name").toString() };
+        }
+    }
+    return std::nullopt;
+}
+
 bool openGitHubReleasesPage(const Packwiz::V1::Mod* metadata)
 {
     if (!metadata || metadata->provider != ResourceProvider::GITHUB) {

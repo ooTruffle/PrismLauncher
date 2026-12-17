@@ -31,7 +31,9 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/mod/Mod.h"
+#include "minecraft/mod/tasks/LocalModParseTask.h"
 #include "modplatform/EnsureMetadataTask.h"
+#include "modplatform/github/GitHubEnsureMetadataTask.h"
 #include "modplatform/helpers/GitHubHelpers.h"
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
@@ -75,6 +77,7 @@ InstanceCreationTask::InstanceCreationTask(GameVersion version, QList<Bundle> bu
 InstanceCreationTask::~InstanceCreationTask()
 {
     qDeleteAll(m_modrinthResources);
+    qDeleteAll(m_githubResources);
 }
 
 bool InstanceCreationTask::abort()
@@ -517,22 +520,39 @@ void InstanceCreationTask::writeMetadata()
             details.mod_id = mod->fileinfo().absoluteFilePath();
             mod->setDetails(details);
             m_modrinthResources << mod;
+            continue;
+        }
+        // anything else: use the GitHub repository the mod names in its own metadata ("sources" in fabric.mod.json)
+        if (folder == "mods") {
+            auto* mod = new Mod(QFileInfo(FS::PathCombine(root, folder, fileName)));
+            ModUtils::process(*mod);
+            const auto& details = mod->details();
+            if (auto repo = ModPlatform::gitHubRepoOfMod(details.source_url, details.homeurl, details.issue_tracker); !repo.isEmpty()) {
+                m_githubRepos.insert(mod, repo);
+                m_githubResources << mod;
+            } else {
+                delete mod;
+            }
         }
     }
 
-    if (m_modrinthResources.isEmpty()) {
+    if (m_modrinthResources.isEmpty() && m_githubRepos.isEmpty()) {
         finish();
         return;
     }
 
-    auto ensureMetadata = makeShared<EnsureMetadataTask>(m_modrinthResources, QDir(FS::PathCombine(root, "mods", ".index")),
-                                                         ModPlatform::ResourceProvider::MODRINTH);
-
-    auto seq = makeShared<SequentialTask>(tr("Modrinth metadata"));
-    if (auto hashing = ensureMetadata->getHashingTask()) {
-        seq->addTask(hashing);
+    const QDir modsIndex(FS::PathCombine(root, "mods", ".index"));
+    auto seq = makeShared<SequentialTask>(tr("Mod metadata"));
+    if (!m_modrinthResources.isEmpty()) {
+        auto ensureMetadata = makeShared<EnsureMetadataTask>(m_modrinthResources, modsIndex, ModPlatform::ResourceProvider::MODRINTH);
+        if (auto hashing = ensureMetadata->getHashingTask()) {
+            seq->addTask(hashing);
+        }
+        seq->addTask(ensureMetadata);
     }
-    seq->addTask(ensureMetadata);
+    if (!m_githubRepos.isEmpty()) {
+        seq->addTask(makeShared<GitHubEnsureMetadataTask>(m_githubRepos, modsIndex));
+    }
     // metadata is a convenience, a failure here must not fail the whole instance
     connect(seq.get(), &Task::finished, this, &InstanceCreationTask::finish);
     connect(seq.get(), &Task::progress, this, &InstanceCreationTask::setProgress);

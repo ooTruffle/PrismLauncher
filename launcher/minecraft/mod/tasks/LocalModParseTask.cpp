@@ -320,6 +320,9 @@ ModDetails ReadFabricModInfo(const QByteArray& contents)
             if (contact.contains("issues")) {
                 details.issue_tracker = contact.value("issues").toString();
             }
+            if (contact.contains("sources")) {
+                details.source_url = contact.value("sources").toString();
+            }
         }
 
         if (object.contains("license")) {
@@ -419,6 +422,9 @@ ModDetails ReadQuiltModInfo(const QByteArray& contents)
         }
         if (modContact.contains("issues")) {
             TRY_INTO(details.issue_tracker, Json::requireString(modContact.value("issues")))
+        }
+        if (modContact.contains("sources")) {
+            details.source_url = modContact.value("sources").toString();
         }
 
         if (modMetadata.contains("license")) {

@@ -94,6 +94,29 @@ std::optional<GitHubReleaseChoice> pickGitHubRelease(const QJsonArray& releases,
                                                      const std::vector<IndexedVersionType>& releaseTypes);
 
 /**
+ * The "owner/name" of the GitHub repository a link points into (https://github.com/<owner>/<name>/...),
+ * or an empty string when it is not a link to a repository on github.com.
+ */
+QString gitHubRepoFromUrl(const QString& url);
+
+/**
+ * The GitHub repository named in a mod's own metadata: its "sources" link first, then its home page and issue tracker.
+ * Empty when none of them is on github.com.
+ */
+QString gitHubRepoOfMod(const QString& sourceUrl, const QString& homeUrl, const QString& issueTracker);
+
+/**
+ * Finds the release an installed file was downloaded from, so GitHub metadata can be written for it.
+ * An asset matches by its sha256 digest or its exact file name; failing that, a release whose tag holds the mod's version
+ * matches if one of its assets has a name like the installed file's.
+ */
+std::optional<GitHubReleaseAsset> findInstalledGitHubRelease(const QJsonArray& releases,
+                                                             const QString& repo,
+                                                             const QString& fileName,
+                                                             const QString& sha256,
+                                                             const QString& version);
+
+/**
  * If the metadata belongs to the GitHub provider, opens the releases page of its repository and returns true.
  * Used for "Change version", since there is no in-launcher browser for GitHub.
  */

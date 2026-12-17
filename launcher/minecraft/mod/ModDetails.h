@@ -135,6 +135,9 @@ struct ModDetails {
     /* Issue Tracker URL */
     QString issue_tracker = {};
 
+    /* Source code URL ("sources" in the contact information of Fabric and Quilt mods) */
+    QString source_url = {};
+
     /* License */
     QList<ModLicense> licenses = {};
 
