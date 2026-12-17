@@ -18,16 +18,18 @@
 #include "GitHubCheckUpdate.h"
 
 #include <QJsonArray>
+
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 
 #include "Application.h"
 #include "ResourceDownloadTask.h"
 #include "minecraft/mod/Resource.h"
 #include "modplatform/helpers/GitHubHelpers.h"
+#include "net/ApiRequest.h"
 #include "net/NetJob.h"
 #include "net/RawHeaderProxy.h"
-#include "net/Request.h"
 #include "tasks/ConcurrentTask.h"
 
 GitHubCheckUpdate::GitHubCheckUpdate(QList<Resource*>& resources,
@@ -60,7 +62,7 @@ void GitHubCheckUpdate::executeTask()
 
         auto netJob = makeShared<NetJob>(QString("GitHub releases of %1").arg(repo), APPLICATION->network());
         auto [action, response] =
-            Net::Request::makeByteArray(QUrl(QString("https://api.github.com/repos/%1/releases?per_page=30").arg(repo)));
+            Net::ApiRequest::makeByteArray(QUrl(QString("https://api.github.com/repos/%1/releases?per_page=30").arg(repo)));
         action->addHeaderProxy(std::make_unique<Net::RawHeaderProxy>(QList<Net::HeaderPair>{
             { .headerName = "Accept", .headerValue = "application/vnd.github+json" },
             { .headerName = "X-GitHub-Api-Version", .headerValue = "2022-11-28" },
@@ -108,7 +110,16 @@ void GitHubCheckUpdate::checkReleases(Resource* resource, const QByteArray& resp
     auto loaders = m_loadersList;
     loaders.unite(metadata->loaders);
 
-    const auto choice = ModPlatform::pickGitHubRelease(doc.array(), metadata->filename, mcVersion, loaders, m_releaseTypes);
+    auto releaseTypes = m_releaseTypes;
+    if (metadata->githubPrereleases) {
+        // GitHub only knows releases and pre-releases; pre-releases count as beta versions
+        for (auto type : { ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta }) {
+            if (std::ranges::find(releaseTypes, type) == releaseTypes.end()) {
+                releaseTypes.push_back(type);
+            }
+        }
+    }
+    const auto choice = ModPlatform::pickGitHubRelease(doc.array(), metadata->filename, mcVersion, loaders, releaseTypes);
     if (!choice) {
         emit checkFailed(resource, tr("No GitHub release of %1 contains a file that matches '%2'.").arg(repo, metadata->filename),
                          releasesUrl);
@@ -133,7 +144,7 @@ void GitHubCheckUpdate::checkReleases(Resource* resource, const QByteArray& resp
     version.versionNumber = tag;
     version.versionType = choice->versionType;
     version.mcVersion = metadata->mcVersions.isEmpty() && !mcVersion.isEmpty() ? QStringList{ mcVersion } : metadata->mcVersions;
-    version.downloadUrl = asset.value("browser_download_url").toString();
+    version.downloadUrl = ModPlatform::gitHubAssetDownloadUrl(asset);
     version.date = release.value("published_at").toString();
     version.fileName = asset.value("name").toString();
     version.loaders = metadata->loaders;

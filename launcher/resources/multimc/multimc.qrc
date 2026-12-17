@@ -16,6 +16,9 @@
         <file>scalable/atlauncher.svg</file>
         <file>scalable/atlauncher-placeholder.png</file>
 
+        <!-- GitHub mark (Octicons, MIT License) -->
+        <file>scalable/github.svg</file>
+
         <!-- Modrinth logo icon -->
         <file>scalable/instances/modrinth.svg</file>
 

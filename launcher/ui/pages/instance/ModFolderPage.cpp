@@ -128,6 +128,38 @@ ModFolderPage::ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWi
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionViewFolder, m_ui->actionViewConfigs);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+
+    // usable while GitHub mods are selected
+    m_actionGitHubPrereleases = new QAction(tr("Allow Pre-releases"), this);
+    m_actionGitHubPrereleases->setCheckable(true);
+    m_actionGitHubPrereleases->setToolTip(tr("Also update the selected GitHub mods to pre-releases."));
+    m_actionGitHubPrereleases->setEnabled(false);
+    connect(m_actionGitHubPrereleases, &QAction::triggered, this, [this](bool checked) {
+        auto selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection());
+        m_model->setGitHubPrereleases(selection.indexes(), checked);
+        updateActions();
+    });
+    m_ui->actionsToolbar->insertActionAfter(m_ui->actionUnlockUpdates, m_actionGitHubPrereleases);
+    updateActions();
+}
+
+void ModFolderPage::updateActions()
+{
+    ExternalResourcesPage::updateActions();
+    if (!m_actionGitHubPrereleases) {
+        return;
+    }
+    const auto selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes();
+    QList<Resource*> githubResources;
+    for (auto* resource : m_model->selectedResources(selection)) {
+        if (resource->metadata() && resource->metadata()->provider == ModPlatform::ResourceProvider::GITHUB) {
+            githubResources << resource;
+        }
+    }
+    m_actionGitHubPrereleases->setEnabled(!githubResources.isEmpty());
+    m_actionGitHubPrereleases->setChecked(!githubResources.isEmpty() && std::ranges::all_of(githubResources, [](Resource* resource) {
+        return resource->metadata()->githubPrereleases;
+    }));
 }
 
 bool ModFolderPage::shouldDisplay() const
@@ -354,11 +386,6 @@ void ModFolderPage::changeModVersion()
     auto selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes();
     auto modsList = m_model->selectedMods(selection);
     if (modsList.length() != 1 || modsList[0]->metadata() == nullptr) {
-        return;
-    }
-
-    // GitHub has no in-launcher browser, so let the user pick a release on the website instead
-    if (ModPlatform::openGitHubReleasesPage((*modsList.begin())->metadata().get())) {
         return;
     }
 

@@ -325,6 +325,39 @@
            </widget>
           </item>
           <item>
+           <widget class="QLabel" name="githubTokenLabel">
+            <property name="text">
+             <string>&amp;GitHub</string>
+            </property>
+            <property name="buddy">
+             <cstring>githubToken</cstring>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLineEdit" name="githubToken">
+            <property name="placeholderText">
+             <string>Use None</string>
+            </property>
+            <property name="echoMode">
+             <enum>QLineEdit::PasswordEchoOnEdit</enum>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="githubTokenNote">
+            <property name="text">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Optional. Lets mods be installed and updated from private repositories, and raises GitHub's limit from 60 to 5,000 requests an hour. Create a &lt;a href=&quot;https://github.com/settings/personal-access-tokens/new&quot;&gt;fine-grained token&lt;/a&gt; with read-only access to &amp;quot;Contents&amp;quot;; it is only ever sent to api.github.com.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+            <property name="openExternalLinks">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
            <spacer name="verticalSpacer_4">
             <property name="orientation">
              <enum>Qt::Vertical</enum>

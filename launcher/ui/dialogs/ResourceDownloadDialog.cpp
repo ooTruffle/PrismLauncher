@@ -44,6 +44,7 @@
 #include "ui/pages/modplatform/ResourcePage.h"
 
 #include "ui/pages/modplatform/flame/FlameResourcePages.h"
+#include "ui/pages/modplatform/github/GitHubResourcePages.h"
 #include "ui/pages/modplatform/modrinth/ModrinthResourcePages.h"
 
 #include "modplatform/flame/FlameAPI.h"
@@ -347,7 +348,7 @@ void ResourceDownloadDialog::setResourceMetadata(const std::shared_ptr<Metadata:
             selectPage(Flame::id());
             break;
         case ModPlatform::ResourceProvider::GITHUB:
-            // callers open the GitHub releases page instead, see ModPlatform::openGitHubReleasesPage
+            selectPage(GitHub::id());
             break;
     }
 
@@ -405,6 +406,12 @@ ResourceDownloadDialog* ResourceDownloadDialog::createMod(QWidget* parent,
         auto* flamePage = Flame::createModPage(dialog, *instance);
         flamePage->setSuppressInitialSearch(suppressInitialSearch);
         pages.append(flamePage);
+    }
+    {
+        auto* githubPage = GitHub::createModPage(dialog, *instance);
+        // don't spend GitHub's small search allowance on a list nobody asked for
+        githubPage->setSuppressInitialSearch(true);
+        pages.append(githubPage);
     }
     dialog->initPages(pages);
     return dialog;

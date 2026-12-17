@@ -77,6 +77,17 @@ class ApiHeaderProxy : public HeaderProxy {
             }
         }
 
+        if (host == "api.github.com") {
+            // only ever sent to the API host: Request follows redirects itself and asks again for the headers of the new host
+            if (const auto token = APPLICATION->getGitHubToken(); !token.isEmpty()) {
+                hdrs.append({ .headerName = "Authorization", .headerValue = "Bearer " + token.toUtf8() });
+            }
+            // a release asset through the API (the only way to download one from a private repository)
+            if (request.url().path().contains("/releases/assets/")) {
+                hdrs.append({ .headerName = "Accept", .headerValue = "application/octet-stream" });
+            }
+        }
+
         if (host == BuildConfig.MODRINTH_DOWNLOAD_HOST && !m_meta.isEmpty()) {
             hdrs.append({ .headerName = "modrinth-download-meta", .headerValue = m_meta.toJson() });
         }

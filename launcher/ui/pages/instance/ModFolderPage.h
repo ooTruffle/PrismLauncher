@@ -62,6 +62,7 @@ class ModFolderPage : public ExternalResourcesPage {
 
    public slots:
     void updateFrame(const QModelIndex& current) override;
+    void updateActions() override;
 
    private slots:
     void removeItems(const QItemSelection& selection) override;
@@ -75,6 +76,7 @@ class ModFolderPage : public ExternalResourcesPage {
 
    protected:
     ModFolderModel* m_model;
+    QAction* m_actionGitHubPrereleases = nullptr;
     QPointer<ResourceDownload::ResourceDownloadDialog> m_downloadDialog;
 };
 

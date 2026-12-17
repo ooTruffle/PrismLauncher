@@ -26,9 +26,9 @@
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/Mod.h"
 #include "modplatform/helpers/GitHubHelpers.h"
+#include "net/ApiRequest.h"
 #include "net/NetJob.h"
 #include "net/RawHeaderProxy.h"
-#include "net/Request.h"
 #include "settings/SettingsObject.h"
 #include "tasks/ConcurrentTask.h"
 
@@ -76,7 +76,7 @@ void GitHubEnsureMetadataTask::executeTask()
     for (const auto& repo : std::as_const(repos)) {
         auto netJob = makeShared<NetJob>(QString("GitHub releases of %1").arg(repo), APPLICATION->network());
         auto [action, response] =
-            Net::Request::makeByteArray(QUrl(QString("https://api.github.com/repos/%1/releases?per_page=100").arg(repo)));
+            Net::ApiRequest::makeByteArray(QUrl(QString("https://api.github.com/repos/%1/releases?per_page=100").arg(repo)));
         action->addHeaderProxy(std::make_unique<Net::RawHeaderProxy>(QList<Net::HeaderPair>{
             { .headerName = "Accept", .headerValue = "application/vnd.github+json" },
             { .headerName = "X-GitHub-Api-Version", .headerValue = "2022-11-28" },

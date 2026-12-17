@@ -161,6 +161,7 @@ class Application : public QApplication {
     QString getMSAClientID();
     QString getFlameAPIKey();
     QString getModrinthAPIToken();
+    QString getGitHubToken();
     QString getUserAgent();
 
     /// this is the root of the 'installation'. Used for automatic updates

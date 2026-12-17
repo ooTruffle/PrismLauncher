@@ -917,6 +917,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         m_settings->registerSetting("FallbackMRBlockedMods", true);
         m_settings->registerSetting("ModrinthToken", "");
+        m_settings->registerSetting("GitHubToken", "");
         m_settings->registerSetting("UserAgentOverride", "");
 
         // FTBApp instances
@@ -1951,6 +1952,11 @@ QString Application::getModrinthAPIToken()
     }
 
     return {};
+}
+
+QString Application::getGitHubToken()
+{
+    return m_settings->get("GitHubToken").toString().trimmed();
 }
 
 QString Application::getUserAgent()

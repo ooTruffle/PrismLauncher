@@ -500,6 +500,8 @@ set(API_SOURCES
     modplatform/github/GitHubCheckUpdate.cpp
     modplatform/github/GitHubEnsureMetadataTask.h
     modplatform/github/GitHubEnsureMetadataTask.cpp
+    modplatform/github/GitHubAPI.h
+    modplatform/github/GitHubAPI.cpp
 
     modplatform/helpers/ExportToModList.h
     modplatform/helpers/ExportToModList.cpp
@@ -1045,6 +1047,9 @@ SET(LAUNCHER_SOURCES
 
     ui/pages/modplatform/modrinth/ModrinthResourcePages.cpp
     ui/pages/modplatform/modrinth/ModrinthResourcePages.h
+
+    ui/pages/modplatform/github/GitHubResourcePages.cpp
+    ui/pages/modplatform/github/GitHubResourcePages.h
 
     # GUI - dialogs
     ui/dialogs/AboutDialog.cpp

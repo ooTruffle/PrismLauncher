@@ -75,6 +75,8 @@ class ResourcePage : public QWidget, public BasePage {
     auto getSearchTerm() const -> QString;
     /** Programatically set the term in the search bar. */
     void setSearchTerm(const QString&);
+    /** Replaces the default "Search for ..." hint in the search bar. */
+    void setSearchPlaceholder(const QString& text) { m_searchPlaceholder = text; }
 
     bool setCurrentPack(ModPlatform::IndexedPack::Ptr);
     auto getCurrentPack() const -> ModPlatform::IndexedPack::Ptr;
@@ -153,6 +155,7 @@ class ResourcePage : public QWidget, public BasePage {
     ResourceProviderData m_provider;
 
    private:
+    QString m_searchPlaceholder;
     bool m_suppressInitialSearch = false;
 };
 

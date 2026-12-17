@@ -195,6 +195,12 @@ class ResourceFolderModel : public QAbstractListModel {
     MinecraftInstance* instance() const { return m_instance; }
 
     bool setUpdateLock(const QModelIndexList& indexes, EnableAction action);
+    /** Lets the selected GitHub resources update to pre-releases too (or not). */
+    void setGitHubPrereleases(const QModelIndexList& indexes, bool allow);
+
+   private slots:
+    /** Writes GitHub metadata for files the user added that were downloaded from a GitHub release. */
+    void fetchPendingGitHubMetadata();
 
    signals:
     void updateFinished();
@@ -278,6 +284,10 @@ class ResourceFolderModel : public QAbstractListModel {
     bool m_scheduledUpdate = false;
 
     QList<Resource::Ptr> m_resources;
+
+    // Files added by the user that were downloaded from GitHub (file name -> "owner/name"), waiting for metadata.
+    QHash<QString, QString> m_pendingGitHubRepos;
+    Task::Ptr m_gitHubMetadataTask;
 
     // Represents the relationship between a resource's internal ID and it's row position on the model.
     QMap<QString, int> m_resourcesIndex;

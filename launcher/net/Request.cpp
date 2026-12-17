@@ -162,6 +162,11 @@ void Request::executeTask()
     for (auto& headerProxy : m_headerProxies) {
         headerProxy->writeHeaders(request);
     }
+    // Qt would send the credentials on to whatever host a redirect points at, so follow those ourselves (handleRedirect):
+    // every hop then gets only the headers meant for its own host
+    if (request.hasRawHeader("Authorization")) {
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    }
 
 #ifdef LAUNCHER_APPLICATION
     request.setTransferTimeout(APPLICATION->settings()->get("RequestTimeout").toInt() * 1000);

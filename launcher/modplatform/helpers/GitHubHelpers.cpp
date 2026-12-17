@@ -17,10 +17,18 @@
 
 #include "GitHubHelpers.h"
 
+#include <QFile>
 #include <QFileInfo>
+
+#include <algorithm>
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+#include <sys/xattr.h>
+#endif
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include "Application.h"
 #include "DesktopServices.h"
 #include "modplatform/ModIndex.h"
 
@@ -125,6 +133,69 @@ bool isSecondaryArtifact(const QString& name)
     return s_secondary.match(QFileInfo(name).completeBaseName()).hasMatch();
 }
 }  // namespace
+
+QSet<ModLoaderType> gitHubLoadersInName(const QString& fileName)
+{
+    auto name = fileName.toLower();
+    QSet<ModLoaderType> loaders;
+    if (name.contains("neoforge")) {
+        loaders << ModLoaderType::NeoForge;
+        name.remove("neoforge");
+    }
+    if (name.contains("forge")) {
+        loaders << ModLoaderType::Forge;
+    }
+    if (name.contains("fabric")) {
+        loaders << ModLoaderType::Fabric;
+    }
+    if (name.contains("quilt")) {
+        loaders << ModLoaderType::Quilt;
+    }
+    return loaders;
+}
+
+int pickGitHubInstallAsset(const QJsonArray& assets, const QString& mcVersion, const QSet<ModLoaderType>& loaders)
+{
+    QList<int> candidates;
+    for (int i = 0; i < assets.size(); i++) {
+        const auto name = assets[i].toObject().value("name").toString();
+        if (QFileInfo(name).suffix().toLower() == "jar" && !isSecondaryArtifact(name)) {
+            candidates << i;
+        }
+    }
+    auto filter = [&assets](const QList<int>& from, auto&& pred) {
+        QList<int> out;
+        for (auto i : from) {
+            if (pred(assets[i].toObject().value("name").toString())) {
+                out << i;
+            }
+        }
+        return out;
+    };
+
+    // jars named for another mod loader can't be used; jars naming none could be for any
+    candidates = filter(candidates, [&loaders](const QString& n) {
+        const auto named = gitHubLoadersInName(n);
+        return named.isEmpty() || loaders.isEmpty() || named.intersects(loaders);
+    });
+    if (candidates.isEmpty()) {
+        return -1;
+    }
+    if (!mcVersion.isEmpty()) {
+        if (auto forVersion = filter(candidates, [&mcVersion](const QString& n) { return containsMcVersion(n, mcVersion); });
+            !forVersion.isEmpty()) {
+            candidates = forVersion;
+        }
+    }
+    if (auto forLoader = filter(candidates, [&loaders](const QString& n) { return gitHubLoadersInName(n).intersects(loaders); });
+        !forLoader.isEmpty()) {
+        candidates = forLoader;
+    }
+    // the plainest name is the most likely to be the mod itself
+    return *std::ranges::min_element(candidates, [&assets](int a, int b) {
+        return assets[a].toObject().value("name").toString().size() < assets[b].toObject().value("name").toString().size();
+    });
+}
 
 int pickGitHubReleaseAsset(const QJsonArray& assets,
                            const QString& currentFileName,
@@ -314,6 +385,109 @@ std::optional<GitHubReleaseAsset> findInstalledGitHubRelease(const QJsonArray& r
         }
     }
     return std::nullopt;
+}
+
+QStringList urlsFromZoneIdentifier(const QString& content)
+{
+    QString host;
+    QString referrer;
+    for (auto line : content.split('\n')) {
+        line = line.trimmed();
+        if (line.startsWith("HostUrl=", Qt::CaseInsensitive)) {
+            host = line.mid(QString("HostUrl=").size());
+        } else if (line.startsWith("ReferrerUrl=", Qt::CaseInsensitive)) {
+            referrer = line.mid(QString("ReferrerUrl=").size());
+        }
+    }
+    QStringList urls;
+    for (const auto& url : { host, referrer }) {
+        if (!url.isEmpty() && url != "about:internet") {
+            urls << url;
+        }
+    }
+    return urls;
+}
+
+QStringList urlsInBytes(const QByteArray& data)
+{
+    static const QRegularExpression s_url("https?://[\\x21-\\x7e]+");
+    QStringList urls;
+    auto it = s_url.globalMatch(QString::fromLatin1(data));
+    while (it.hasNext()) {
+        urls << it.next().captured();
+    }
+    return urls;
+}
+
+QStringList downloadUrlsOfFile(const QString& path)
+{
+#if defined(Q_OS_WIN)
+    // the "Mark of the Web" browsers leave on downloads, in an alternate data stream of the file
+    QFile zone(path + ":Zone.Identifier");
+    if (!zone.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return urlsFromZoneIdentifier(QString::fromUtf8(zone.readAll()));
+#elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    auto read = [&path](const char* name) -> QByteArray {
+        const auto native = QFile::encodeName(path);
+        QByteArray value(64 * 1024, Qt::Uninitialized);
+#if defined(Q_OS_MACOS)
+        auto size = getxattr(native.constData(), name, value.data(), value.size(), 0, 0);
+#else
+        auto size = getxattr(native.constData(), name, value.data(), value.size());
+#endif
+        if (size <= 0) {
+            return {};
+        }
+        value.truncate(size);
+        return value;
+    };
+#if defined(Q_OS_MACOS)
+    return urlsInBytes(read("com.apple.metadata:kMDItemWhereFroms"));
+#else
+    QStringList urls;
+    for (const auto* name : { "user.xdg.origin.url", "user.xdg.referrer.url" }) {
+        if (auto value = QString::fromUtf8(read(name)).trimmed(); !value.isEmpty()) {
+            urls << value;
+        }
+    }
+    return urls;
+#endif
+#else
+    Q_UNUSED(path)
+    return {};
+#endif
+}
+
+QString gitHubRepoFromDownloadUrls(const QStringList& urls)
+{
+    // a release download link names the repository; failing that, the page it was downloaded from might
+    for (const auto& url : urls) {
+        if (auto asset = parseGitHubReleaseUrl(QUrl(url))) {
+            return asset->repo;
+        }
+    }
+    for (const auto& url : urls) {
+        if (auto repo = gitHubRepoFromUrl(url); !repo.isEmpty()) {
+            return repo;
+        }
+    }
+    return {};
+}
+
+QString gitHubRepoOfDownloadedFile(const QString& path)
+{
+    return gitHubRepoFromDownloadUrls(downloadUrlsOfFile(path));
+}
+
+QString gitHubAssetDownloadUrl(const QJsonObject& asset)
+{
+    const auto apiUrl = asset.value("url").toString();
+    if (auto* app = APPLICATION_DYN; app && !app->getGitHubToken().isEmpty() && !apiUrl.isEmpty()) {
+        return apiUrl;
+    }
+    return asset.value("browser_download_url").toString();
 }
 
 bool openGitHubReleasesPage(const Packwiz::V1::Mod* metadata)

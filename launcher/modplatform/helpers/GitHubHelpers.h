@@ -76,6 +76,15 @@ int pickGitHubReleaseAsset(const QJsonArray& assets,
                            const QString& mcVersion,
                            const QSet<ModLoaderType>& loaders);
 
+/** The mod loaders a file name mentions, e.g. "mod-fabric-1.0.jar" -> Fabric. */
+QSet<ModLoaderType> gitHubLoadersInName(const QString& fileName);
+
+/**
+ * Picks the jar of a release to install into an instance that doesn't have the mod yet: one made for the instance's
+ * Minecraft version if the names tell, and for one of its mod loaders. Returns -1 if every jar is for other loaders.
+ */
+int pickGitHubInstallAsset(const QJsonArray& assets, const QString& mcVersion, const QSet<ModLoaderType>& loaders);
+
 /** The release (and its asset) that should replace an installed file. */
 struct GitHubReleaseChoice {
     QJsonObject release;
@@ -115,6 +124,31 @@ std::optional<GitHubReleaseAsset> findInstalledGitHubRelease(const QJsonArray& r
                                                              const QString& fileName,
                                                              const QString& sha256,
                                                              const QString& version);
+
+/**
+ * The links a browser recorded for a downloaded file, most specific first: where it was downloaded from, then the page
+ * it was downloaded on. Read from the file's Zone.Identifier on Windows, its "where from" attribute on macOS and the
+ * user.xdg.origin.url / user.xdg.referrer.url attributes elsewhere. Empty when nothing was recorded.
+ */
+QStringList downloadUrlsOfFile(const QString& path);
+
+/** The HostUrl and ReferrerUrl of a Windows Zone.Identifier stream, in that order. */
+QStringList urlsFromZoneIdentifier(const QString& content);
+
+/** The links found in raw attribute data, such as macOS's binary "where from" list. */
+QStringList urlsInBytes(const QByteArray& data);
+
+/** The GitHub repository a downloaded file came from, judged by the links recorded for it; empty if none is on GitHub. */
+QString gitHubRepoFromDownloadUrls(const QStringList& urls);
+
+/** Shorthand for gitHubRepoFromDownloadUrls(downloadUrlsOfFile(path)). */
+QString gitHubRepoOfDownloadedFile(const QString& path);
+
+/**
+ * The link to download a release asset from. With a GitHub token set this is the asset's API link, which works for private
+ * repositories too; otherwise the public download link.
+ */
+QString gitHubAssetDownloadUrl(const QJsonObject& asset);
 
 /**
  * If the metadata belongs to the GitHub provider, opens the releases page of its repository and returns true.

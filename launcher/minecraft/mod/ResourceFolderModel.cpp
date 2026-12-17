@@ -25,6 +25,8 @@
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/flame/FlameModIndex.h"
 #include "modplatform/flame/FlamePackIndex.h"
+#include "modplatform/github/GitHubEnsureMetadataTask.h"
+#include "modplatform/helpers/GitHubHelpers.h"
 #include "settings/Setting.h"
 #include "tasks/SequentialTask.h"
 #include "tasks/Task.h"
@@ -49,6 +51,7 @@ ResourceFolderModel::ResourceFolderModel(const QDir& dir, MinecraftInstance* ins
     if (APPLICATION_DYN) {  // in tests the application macro doesn't work
         m_resourceResolver.setMaxConcurrent(APPLICATION->settings()->get("NumberOfConcurrentTasks").toInt());
     }
+    connect(this, &ResourceFolderModel::updateFinished, this, &ResourceFolderModel::fetchPendingGitHubMetadata);
 }
 
 ResourceFolderModel::~ResourceFolderModel()
@@ -143,6 +146,14 @@ bool ResourceFolderModel::installResource(QString originalPath)
                 return false;
             }
 
+            // remember where a file downloaded from a GitHub release came from, so it can get metadata
+            if (m_isIndexed && APPLICATION_DYN && !APPLICATION->settings()->get("ModMetadataDisabled").toBool()) {
+                if (auto repo = ModPlatform::gitHubRepoOfDownloadedFile(originalPath); !repo.isEmpty()) {
+                    qDebug() << originalPath << "was downloaded from GitHub repository" << repo;
+                    m_pendingGitHubRepos.insert(fileInfo.fileName(), repo);
+                }
+            }
+
             FS::updateTimestamp(newPath);
 
             QFileInfo newPathFileInfo(newPath);
@@ -202,6 +213,45 @@ void ResourceFolderModel::installResourceWithFlameMetadata(const QString& path, 
     } else {
         install();
     }
+}
+
+void ResourceFolderModel::fetchPendingGitHubMetadata()
+{
+    if (m_pendingGitHubRepos.isEmpty() || m_gitHubMetadataTask) {
+        return;
+    }
+
+    QHash<Resource*, QString> repos;
+    QList<Resource::Ptr> keepAlive;
+    for (const auto& resource : m_resources) {
+        auto name = resource->fileinfo().fileName();
+        if (name.endsWith(".disabled")) {
+            name.chop(QString(".disabled").size());
+        }
+        auto it = m_pendingGitHubRepos.find(name);
+        if (it == m_pendingGitHubRepos.end()) {
+            continue;
+        }
+        if (!resource->metadata()) {
+            repos.insert(resource.get(), it.value());
+            keepAlive.append(resource);
+        }
+        m_pendingGitHubRepos.erase(it);
+    }
+    if (repos.isEmpty()) {
+        return;
+    }
+
+    auto task = makeShared<GitHubEnsureMetadataTask>(repos, indexDir());
+    m_gitHubMetadataTask = task;
+    connect(
+        task.get(), &Task::finished, this,
+        [this, keepAlive] {
+            m_gitHubMetadataTask.reset();
+            update();
+        },
+        Qt::QueuedConnection);
+    task->start();
 }
 
 bool ResourceFolderModel::uninstallResource(const QString& fileName, bool preserveMetadata)
@@ -1102,6 +1152,23 @@ QList<Resource*> ResourceFolderModel::selectedResources(const QModelIndexList& i
         result.append(&at(index.row()));
     }
     return result;
+}
+
+void ResourceFolderModel::setGitHubPrereleases(const QModelIndexList& indexes, bool allow)
+{
+    for (const auto& idx : indexes) {
+        if (!validateIndex(idx) || idx.column() != 0) {
+            continue;
+        }
+        auto& resource = m_resources[idx.row()];
+        auto meta = resource->metadata();
+        if (!meta || meta->provider != ModPlatform::ResourceProvider::GITHUB || meta->githubPrereleases == allow) {
+            continue;
+        }
+        meta->githubPrereleases = allow;
+        Metadata::update(indexDir(), *meta.get());
+        resource->setMetadata(*meta.get());
+    }
 }
 
 bool ResourceFolderModel::setUpdateLock(const QModelIndexList& indexes, EnableAction action)

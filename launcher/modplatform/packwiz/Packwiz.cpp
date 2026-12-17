@@ -104,10 +104,17 @@ bool sortMCVersions(const QString& a, const QString& b)
 }
 
 }  // namespace
-auto V1::createModFormat([[maybe_unused]] const QDir& indexDir, ModPlatform::IndexedPack& modPack, ModPlatform::IndexedVersion& modVersion)
-    -> Mod
+auto V1::createModFormat(const QDir& indexDir, ModPlatform::IndexedPack& modPack, ModPlatform::IndexedVersion& modVersion) -> Mod
 {
     Mod mod;
+
+    // an update rewrites the metadata: keep the choice to follow pre-releases
+    if (modPack.provider == ModPlatform::ResourceProvider::GITHUB && !modPack.slug.isEmpty()) {
+        if (auto existing = getIndexForMod(indexDir, modPack.slug);
+            existing.isValid() && existing.provider == ModPlatform::ResourceProvider::GITHUB) {
+            mod.githubPrereleases = existing.githubPrereleases;
+        }
+    }
 
     mod.slug = modPack.slug;
     mod.name = modPack.name;
@@ -202,6 +209,9 @@ void V1::updateModIndex(const QDir& indexDir, Mod& mod)
                 { "repo", mod.projectId.toString().toStdString() },
                 { "tag", mod.fileId.toString().toStdString() },
             };
+            if (mod.githubPrereleases) {
+                update.emplace("prereleases", true);
+            }
             break;
     }
 
@@ -385,6 +395,7 @@ auto V1::getIndexForMod(const QDir& indexDir, const QString& slug) -> Mod
                 mod.provider = Provider::GITHUB;
                 mod.projectId = stringEntry(*modProviderTable, "repo");
                 mod.fileId = stringEntry(*modProviderTable, "tag");
+                mod.githubPrereleases = (*modProviderTable)["prereleases"].value_or(false);
             } else {
                 qCritical() << QString("No mod provider on mod metadata!");
                 return {};

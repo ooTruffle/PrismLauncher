@@ -57,6 +57,8 @@ class V1 {
 
         QList<ModPlatform::Dependency> dependencies;
         bool lockUpdate;
+        // GitHub only: also update to pre-releases
+        bool githubPrereleases = false;
 
        public:
         // This is a totally heuristic, but should work for now.

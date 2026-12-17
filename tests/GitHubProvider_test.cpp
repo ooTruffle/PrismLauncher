@@ -24,6 +24,7 @@
 
 #include "minecraft/mod/tasks/LocalModParseTask.h"
 #include "modplatform/ModIndex.h"
+#include "modplatform/github/GitHubAPI.h"
 #include "modplatform/helpers/GitHubHelpers.h"
 #include "modplatform/oneclient/OneClientBundles.h"
 #include "modplatform/packwiz/Packwiz.h"
@@ -214,6 +215,167 @@ class GitHubProviderTest : public QObject {
         QCOMPARE(ModPlatform::ProviderCapabilities::name(ModPlatform::ResourceProvider::GITHUB), "github");
         QCOMPARE(ModPlatform::getMetaURL(ModPlatform::ResourceProvider::GITHUB, "Polyfrost/OneConfig"),
                  "https://github.com/Polyfrost/OneConfig");
+    }
+
+    static QJsonArray assetsNamed(const QStringList& names)
+    {
+        QJsonArray assets;
+        for (const auto& name : names) {
+            assets.append(QJsonObject{ { "name", name },
+                                       { "browser_download_url", "https://github.com/o/r/releases/download/v1/" + name },
+                                       { "url", "https://api.github.com/repos/o/r/releases/assets/1" } });
+        }
+        return assets;
+    }
+
+    void installAsset_data()
+    {
+        QTest::addColumn<QStringList>("names");
+        QTest::addColumn<QString>("mcVersion");
+        QTest::addColumn<QString>("loader");
+        QTest::addColumn<QString>("expected");
+
+        QTest::newRow("single jar") << QStringList{ "Mod-1.0.jar", "Mod-1.0-sources.jar", "checksums.txt" } << "1.21.1" << "fabric"
+                                    << "Mod-1.0.jar";
+        QTest::newRow("by loader") << QStringList{ "mod-forge-1.0.jar", "mod-fabric-1.0.jar", "mod-neoforge-1.0.jar" } << "1.21.1"
+                                   << "neoforge" << "mod-neoforge-1.0.jar";
+        QTest::newRow("forge is not neoforge") << QStringList{ "mod-neoforge-1.0.jar", "mod-forge-1.0.jar" } << "1.20.1" << "forge"
+                                               << "mod-forge-1.0.jar";
+        QTest::newRow("by mc version") << QStringList{ "mod-1.20.1-2.0.jar", "mod-1.21.1-2.0.jar" } << "1.21.1" << "fabric"
+                                       << "mod-1.21.1-2.0.jar";
+        QTest::newRow("other loaders only") << QStringList{ "mod-forge-1.0.jar" } << "1.21.1" << "fabric" << "";
+        QTest::newRow("no jar") << QStringList{ "mod.zip" } << "1.21.1" << "fabric" << "";
+    }
+
+    void installAsset()
+    {
+        QFETCH(QStringList, names);
+        QFETCH(QString, mcVersion);
+        QFETCH(QString, loader);
+        QFETCH(QString, expected);
+        const auto assets = assetsNamed(names);
+        const auto index = ModPlatform::pickGitHubInstallAsset(assets, mcVersion, { ModLoaderType::fromString(loader) });
+        QCOMPARE(index < 0 ? QString() : assets[index].toObject().value("name").toString(), expected);
+    }
+
+    void repoFromSearch()
+    {
+        QCOMPARE(GitHubAPI::repoFromSearch("https://github.com/Polyfrost/OneConfig/releases"), "Polyfrost/OneConfig");
+        QCOMPARE(GitHubAPI::repoFromSearch("  github.com/Polyfrost/OneConfig "), "Polyfrost/OneConfig");
+        QCOMPARE(GitHubAPI::repoFromSearch("Polyfrost/OneConfig.git"), "Polyfrost/OneConfig");
+        QCOMPARE(GitHubAPI::repoFromSearch("sodium"), "");
+        QCOMPARE(GitHubAPI::repoFromSearch("fabric api"), "");
+    }
+
+    void releaseAsVersion()
+    {
+        GitHubAPI api("1.21.1", { ModLoaderType::Fabric });
+        auto assets = assetsNamed({ "mod-forge-2.0.jar", "mod-fabric-2.0.jar" });
+        auto fabric = assets[1].toObject();
+        fabric["digest"] = "sha256:abcd";
+        assets[1] = fabric;
+        QJsonObject release{ { "tag_name", "v2.0" }, { "name", "Mod 2.0" }, { "prerelease", true },
+                             { "draft", false },     { "body", "Changes" }, { "published_at", "2026-01-02T03:04:05Z" },
+                             { "assets", assets } };
+        auto version = api.loadIndexedPackVersion(release, ModPlatform::ResourceType::Mod);
+        QVERIFY(version.has_value());
+        QCOMPARE(version->fileName, "mod-fabric-2.0.jar");
+        QCOMPARE(version->fileId.toString(), "v2.0");
+        QCOMPARE(version->version, "Mod 2.0");
+        QCOMPARE(version->versionType, ModPlatform::IndexedVersionType::Beta);
+        QCOMPARE(version->mcVersion, QStringList{ "1.21.1" });
+        QCOMPARE(version->loaders, QSet<ModLoaderType>{ ModLoaderType::Fabric });
+        QCOMPARE(version->downloadUrl, "https://github.com/o/r/releases/download/v1/mod-fabric-2.0.jar");
+        QCOMPARE(version->hash, "abcd");
+
+        QJsonObject draft = release;
+        draft["draft"] = true;
+        QVERIFY(!api.loadIndexedPackVersion(draft, ModPlatform::ResourceType::Mod).has_value());
+
+        GitHubAPI quilt("1.21.1", { ModLoaderType::Quilt });
+        QJsonObject forgeOnly = release;
+        forgeOnly["assets"] = assetsNamed({ "mod-forge-2.0.jar" });
+        QVERIFY(!quilt.loadIndexedPackVersion(forgeOnly, ModPlatform::ResourceType::Mod).has_value());
+    }
+
+    void repoAsPack()
+    {
+        QJsonObject repo{ { "full_name", "Polyfrost/OneConfig" },
+                          { "name", "OneConfig" },
+                          { "description", "A config library" },
+                          { "html_url", "https://github.com/Polyfrost/OneConfig" },
+                          { "owner", QJsonObject{ { "login", "Polyfrost" }, { "avatar_url", "https://avatars.example/1" } } } };
+        auto pack = GitHubAPI::loadPack(repo);
+        QCOMPARE(pack.addonId.toString(), "Polyfrost/OneConfig");
+        QCOMPARE(pack.provider, ModPlatform::ResourceProvider::GITHUB);
+        QCOMPARE(pack.name, "OneConfig");
+        QCOMPARE(pack.slug, "oneconfig");
+        QCOMPARE(pack.authors.first().name, "Polyfrost");
+        QCOMPARE(pack.websiteUrl, "https://github.com/Polyfrost/OneConfig");
+    }
+
+    void prereleasesKeptOnUpdate()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir indexDir(dir.path());
+
+        ModPlatform::GitHubReleaseAsset asset{ .repo = "Polyfrost/OneConfig", .tag = "v1.0.0", .assetName = "OneConfig-1.0.0.jar" };
+        QVERIFY(ModPlatform::writeGitHubMetadata(indexDir, asset, "OneConfig", "OneConfig-1.0.0.jar", "sha1", "abc", { "1.8.9" },
+                                                 { ModLoaderType::Fabric }));
+        const auto slug = ModPlatform::slugFromFileName("OneConfig-1.0.0.jar");
+        auto metadata = Packwiz::V1::getIndexForMod(indexDir, slug);
+        QVERIFY(!metadata.githubPrereleases);
+
+        metadata.githubPrereleases = true;
+        Packwiz::V1::updateModIndex(indexDir, metadata);
+        QVERIFY(Packwiz::V1::getIndexForMod(indexDir, slug).githubPrereleases);
+
+        // an update writes the metadata anew from the release it installs
+        ModPlatform::IndexedPack pack;
+        pack.slug = slug;
+        pack.name = "OneConfig";
+        pack.addonId = "Polyfrost/OneConfig";
+        pack.provider = ModPlatform::ResourceProvider::GITHUB;
+        ModPlatform::IndexedVersion version;
+        version.fileId = "v1.1.0-beta";
+        version.fileName = "OneConfig-1.1.0-beta.jar";
+        version.downloadUrl = "https://github.com/Polyfrost/OneConfig/releases/download/v1.1.0-beta/OneConfig-1.1.0-beta.jar";
+        auto updated = Packwiz::V1::createModFormat(indexDir, pack, version);
+        QVERIFY(updated.githubPrereleases);
+        Packwiz::V1::updateModIndex(indexDir, updated);
+        auto reread = Packwiz::V1::getIndexForMod(indexDir, slug);
+        QVERIFY(reread.githubPrereleases);
+        QCOMPARE(reread.fileId.toString(), "v1.1.0-beta");
+    }
+
+    void downloadOrigin()
+    {
+        auto zone = QString(
+            "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://github.com/Owner/CoolMod/releases\r\n"
+            "HostUrl=https://objects.githubusercontent.com/github-production-release-asset/1/abc?x=y\r\n");
+        QCOMPARE(ModPlatform::urlsFromZoneIdentifier(zone),
+                 QStringList({ "https://objects.githubusercontent.com/github-production-release-asset/1/abc?x=y",
+                               "https://github.com/Owner/CoolMod/releases" }));
+        QCOMPARE(ModPlatform::urlsFromZoneIdentifier("[ZoneTransfer]\nZoneId=3\nHostUrl=about:internet\n"), QStringList());
+
+        // the CDN link names no repository, so the referrer decides
+        QCOMPARE(ModPlatform::gitHubRepoFromDownloadUrls(ModPlatform::urlsFromZoneIdentifier(zone)), QString("Owner/CoolMod"));
+        QCOMPARE(ModPlatform::gitHubRepoFromDownloadUrls(
+                     { "https://github.com/Owner/CoolMod/releases/download/v2.0/coolmod-2.0.jar", "https://example.com/" }),
+                 QString("Owner/CoolMod"));
+        QCOMPARE(ModPlatform::gitHubRepoFromDownloadUrls({ "https://cdn.modrinth.com/data/x/y.jar", "https://modrinth.com/mod/x" }),
+                 QString());
+
+        // macOS stores a binary plist; the links are plain ASCII inside it
+        static const char raw[] =
+            "bplist00\xa2\x01\x02_\x10"
+            "https://github.com/Owner/CoolMod/releases/download/v2/a.jar\x00_\x10\x05"
+            "junk";
+        QByteArray plist(raw, sizeof(raw) - 1);
+        auto urls = ModPlatform::urlsInBytes(plist);
+        QVERIFY(!urls.isEmpty());
+        QCOMPARE(ModPlatform::gitHubRepoFromDownloadUrls(urls), QString("Owner/CoolMod"));
     }
 
     void oneClientCatalog()
