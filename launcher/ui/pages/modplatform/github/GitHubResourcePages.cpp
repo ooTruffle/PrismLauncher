@@ -32,8 +32,10 @@ ModPage* GitHub::createModPage(ResourceDownloadDialog* dialog, BaseInstance& ins
 {
     auto& minecraft = static_cast<MinecraftInstance&>(instance);
     auto* profile = minecraft.getPackProfile();
-    // releases don't say what they are made for, so the API picks the jar that suits this instance
-    auto* api = new GitHubAPI(profile->getComponentVersion("net.minecraft"), profile->getSupportedModLoaders());
+    // releases don't say what they are made for, so the API picks the jar that suits this instance. The loaders must be
+    // the ones the filter starts with (which honour the instance's loader override, e.g. Ornithe), or every version a jar
+    // name doesn't tie to a loader would be filtered out
+    auto* api = new GitHubAPI(profile->getComponentVersion("net.minecraft"), profile->getSupportedModLoadersOrOverride());
 
     ResourceProviderData data{
         .displayName = GitHub::displayName(),

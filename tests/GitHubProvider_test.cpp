@@ -298,6 +298,21 @@ class GitHubProviderTest : public QObject {
         QVERIFY(!quilt.loadIndexedPackVersion(forgeOnly, ModPlatform::ResourceType::Mod).has_value());
     }
 
+    void ornitheRelease()
+    {
+        GitHubAPI api("1.8.9", { ModLoaderType::Fabric, ModLoaderType::Ornithe });
+        QJsonObject release{ { "tag_name", "v1.1.1" },
+                             { "name", "v1.1.1" },
+                             { "prerelease", false },
+                             { "draft", false },
+                             { "assets", assetsNamed({ "polymenus-1.1.1+1.8.9.jar", "polymenus-1.1.1+1.8.9-sources.jar" }) } };
+        auto version = api.loadIndexedPackVersion(release, ModPlatform::ResourceType::Mod);
+        if (!version)
+            qWarning() << version.error();
+        QVERIFY(version.has_value());
+        QCOMPARE(version->fileName, "polymenus-1.1.1+1.8.9.jar");
+    }
+
     void repoAsPack()
     {
         QJsonObject repo{ { "full_name", "Polyfrost/OneConfig" },
