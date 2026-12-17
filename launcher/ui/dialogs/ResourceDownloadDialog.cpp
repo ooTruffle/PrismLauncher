@@ -346,6 +346,9 @@ void ResourceDownloadDialog::setResourceMetadata(const std::shared_ptr<Metadata:
         case ModPlatform::ResourceProvider::FLAME:
             selectPage(Flame::id());
             break;
+        case ModPlatform::ResourceProvider::GITHUB:
+            // callers open the GitHub releases page instead, see ModPlatform::openGitHubReleasesPage
+            break;
     }
 
     setWindowTitle(tr("Change %1 version").arg(meta->name));

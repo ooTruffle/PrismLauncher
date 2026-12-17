@@ -36,6 +36,7 @@
  */
 
 #include "ShaderPackPage.h"
+#include "modplatform/helpers/GitHubHelpers.h"
 #include "ui_ExternalResourcesPage.h"
 
 #include "minecraft/mod/ShaderPackFolderModel.h"
@@ -228,6 +229,11 @@ void ShaderPackPage::changeShaderPackVersion()
     Resource& resource = m_model->at(m_filterModel->mapToSource(rows[0]).row());
 
     if (resource.metadata() == nullptr) {
+        return;
+    }
+
+    // GitHub has no in-launcher browser, so let the user pick a release on the website instead
+    if (ModPlatform::openGitHubReleasesPage(resource.metadata().get())) {
         return;
     }
 

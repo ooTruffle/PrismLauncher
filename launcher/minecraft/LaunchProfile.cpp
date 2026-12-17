@@ -162,7 +162,15 @@ void LaunchProfile::applyMods(const QList<LibraryPtr>& mods)
 
 void LaunchProfile::applyCompatibleJavaMajors(QList<int>& javaMajor)
 {
-    m_compatibleJavaMajors.append(javaMajor);
+    // Components applied later take priority (like compatibleJavaName), so a component that needs a newer Java
+    // than Minecraft itself (e.g. the Java requirement of OneClient instances) gets it picked first.
+    QList<int> merged = javaMajor;
+    for (auto major : m_compatibleJavaMajors) {
+        if (!merged.contains(major)) {
+            merged.append(major);
+        }
+    }
+    m_compatibleJavaMajors = merged;
 }
 
 void LaunchProfile::applyCompatibleJavaName(QString javaName)

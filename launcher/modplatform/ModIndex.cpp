@@ -31,6 +31,8 @@ const char* ProviderCapabilities::name(ResourceProvider p)
             return "modrinth";
         case ResourceProvider::FLAME:
             return "curseforge";
+        case ResourceProvider::GITHUB:
+            return "github";
     }
     return {};
 }
@@ -42,6 +44,8 @@ QString ProviderCapabilities::readableName(ResourceProvider p)
             return "Modrinth";
         case ResourceProvider::FLAME:
             return "CurseForge";
+        case ResourceProvider::GITHUB:
+            return "GitHub";
     }
     return {};
 }
@@ -54,13 +58,24 @@ QStringList ProviderCapabilities::hashType(ResourceProvider p)
         case ResourceProvider::FLAME:
             // Try newer formats first, fall back to old format
             return { "sha1", "md5", "murmur2" };
+        case ResourceProvider::GITHUB:
+            // GitHub only publishes a sha256 digest for release assets
+            return { "sha256", "sha1", "sha512" };
     }
     return {};
 }
 
 QString getMetaURL(ResourceProvider provider, QVariant projectID)
 {
-    return ((provider == ModPlatform::ResourceProvider::FLAME) ? "https://www.curseforge.com/projects/" : "https://modrinth.com/mod/") +
-           projectID.toString();
+    switch (provider) {
+        case ResourceProvider::FLAME:
+            return "https://www.curseforge.com/projects/" + projectID.toString();
+        case ResourceProvider::GITHUB:
+            // for GitHub the project id is the "owner/repo" pair
+            return "https://github.com/" + projectID.toString();
+        case ResourceProvider::MODRINTH:
+            break;
+    }
+    return "https://modrinth.com/mod/" + projectID.toString();
 }
 }  // namespace ModPlatform

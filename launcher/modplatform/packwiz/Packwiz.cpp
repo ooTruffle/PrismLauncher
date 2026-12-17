@@ -192,6 +192,17 @@ void V1::updateModIndex(const QDir& indexDir, Mod& mod)
                 { "version", mod.version().toString().toStdString() },
             };
             break;
+        case (ModPlatform::ResourceProvider::GITHUB):
+            // projectId holds the "owner/repo" pair, fileId holds the release tag
+            if (mod.projectId.toString().isEmpty() || mod.fileId.toString().isEmpty()) {
+                qCritical() << QString("Did not write file %1 because missing information!").arg(normalizedFname);
+                return;
+            }
+            update = toml::table{
+                { "repo", mod.projectId.toString().toStdString() },
+                { "tag", mod.fileId.toString().toStdString() },
+            };
+            break;
     }
 
     toml::array loaders;
@@ -370,6 +381,10 @@ auto V1::getIndexForMod(const QDir& indexDir, const QString& slug) -> Mod
                 mod.provider = Provider::MODRINTH;
                 mod.modId() = stringEntry(*modProviderTable, "mod-id");
                 mod.version() = stringEntry(*modProviderTable, "version");
+            } else if ((modProviderTable = updateTable[ModPlatform::ProviderCapabilities::name(Provider::GITHUB)].as_table())) {
+                mod.provider = Provider::GITHUB;
+                mod.projectId = stringEntry(*modProviderTable, "repo");
+                mod.fileId = stringEntry(*modProviderTable, "tag");
             } else {
                 qCritical() << QString("No mod provider on mod metadata!");
                 return {};

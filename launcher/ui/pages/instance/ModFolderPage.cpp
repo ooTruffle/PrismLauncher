@@ -38,6 +38,7 @@
 
 #include "ModFolderPage.h"
 #include "minecraft/mod/Resource.h"
+#include "modplatform/helpers/GitHubHelpers.h"
 #include "ui/dialogs/ExportToModListDialog.h"
 #include "ui/dialogs/InstallLoaderDialog.h"
 #include "ui_ExternalResourcesPage.h"
@@ -353,6 +354,11 @@ void ModFolderPage::changeModVersion()
     auto selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes();
     auto modsList = m_model->selectedMods(selection);
     if (modsList.length() != 1 || modsList[0]->metadata() == nullptr) {
+        return;
+    }
+
+    // GitHub has no in-launcher browser, so let the user pick a release on the website instead
+    if (ModPlatform::openGitHubReleasesPage((*modsList.begin())->metadata().get())) {
         return;
     }
 

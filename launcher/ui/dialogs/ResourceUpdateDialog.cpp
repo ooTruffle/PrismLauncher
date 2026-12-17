@@ -21,6 +21,7 @@
 
 #include "modplatform/EnsureMetadataTask.h"
 #include "modplatform/flame/FlameCheckUpdate.h"
+#include "modplatform/github/GitHubCheckUpdate.h"
 #include "modplatform/modrinth/ModrinthCheckUpdate.h"
 
 #include <QClipboard>
@@ -41,6 +42,7 @@ ModPlatform::ResourceProvider next(ModPlatform::ResourceProvider p)
         case ModPlatform::ResourceProvider::MODRINTH:
             return ModPlatform::ResourceProvider::FLAME;
         case ModPlatform::ResourceProvider::FLAME:
+        case ModPlatform::ResourceProvider::GITHUB:  // GitHub metadata can't be found from a hash, it is never a first choice
             return ModPlatform::ResourceProvider::MODRINTH;
     }
 
@@ -129,6 +131,15 @@ void ResourceUpdateDialog::checkCandidates()
         checkTask.addTask(m_flameCheckTask);
     }
 
+    if (!m_githubToUpdate.empty()) {
+        m_githubCheckTask.reset(new GitHubCheckUpdate(m_githubToUpdate, versions, m_loadersList, m_resourceModel, m_releaseTypes));
+        connect(m_githubCheckTask.get(), &CheckUpdateTask::checkFailed, this,
+                [this](Resource* resource, const QString& reason, const QUrl& recoverUrl) {
+                    m_failedCheckUpdate.append({ resource, reason, recoverUrl });
+                });
+        checkTask.addTask(m_githubCheckTask);
+    }
+
     connect(&checkTask, &Task::failed, this,
             [this](const QString& reason) { CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->exec(); });
 
@@ -176,6 +187,17 @@ void ResourceUpdateDialog::checkCandidates()
             m_tasks.insert(updatable.name, updatable.download);
         }
         selectedVers.append(m_flameCheckTask->getDependencies());
+    }
+
+    // Add found updates for GitHub (releases don't declare dependencies)
+    if (m_githubCheckTask) {
+        auto githubUpdates = m_githubCheckTask->getUpdates();
+        for (auto& updatable : githubUpdates) {
+            qDebug() << QString("Mod %1 has an update available!").arg(updatable.name);
+
+            appendResource(updatable);
+            m_tasks.insert(updatable.name, updatable.download);
+        }
     }
 
     // Report failed update checking
@@ -325,6 +347,9 @@ auto ResourceUpdateDialog::ensureMetadata() -> bool
             case ModPlatform::ResourceProvider::FLAME:
                 flameTmp.push_back(resource);
                 break;
+            case ModPlatform::ResourceProvider::GITHUB:
+                // not offered by the provider chooser: GitHub metadata is only created when installing from a release
+                break;
         }
     };
 
@@ -434,6 +459,9 @@ void ResourceUpdateDialog::onMetadataEnsured(Resource* resource)
         case ModPlatform::ResourceProvider::FLAME:
             m_flameToUpdate.push_back(resource);
             break;
+        case ModPlatform::ResourceProvider::GITHUB:
+            m_githubToUpdate.push_back(resource);
+            break;
     }
 }
 
@@ -516,7 +544,7 @@ void ResourceUpdateDialog::appendResource(const CheckUpdateTask::Update& info, Q
 
     QString text = info.changelog;
     changelog->setData(0, Qt::UserRole, text);
-    if (info.provider == ModPlatform::ResourceProvider::MODRINTH) {
+    if (info.provider == ModPlatform::ResourceProvider::MODRINTH || info.provider == ModPlatform::ResourceProvider::GITHUB) {
         text = markdownToHTML(info.changelog.toUtf8());
     }
 

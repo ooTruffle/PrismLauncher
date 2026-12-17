@@ -491,6 +491,11 @@ set(API_SOURCES
     modplatform/helpers/HashUtils.cpp
     modplatform/helpers/OverrideUtils.h
     modplatform/helpers/OverrideUtils.cpp
+    modplatform/helpers/GitHubHelpers.h
+    modplatform/helpers/GitHubHelpers.cpp
+
+    modplatform/github/GitHubCheckUpdate.h
+    modplatform/github/GitHubCheckUpdate.cpp
 
     modplatform/helpers/ExportToModList.h
     modplatform/helpers/ExportToModList.cpp
@@ -559,6 +564,13 @@ set(TECHNIC_SOURCES
     modplatform/technic/SolderPackManifest.cpp
     modplatform/technic/TechnicPackProcessor.h
     modplatform/technic/TechnicPackProcessor.cpp
+)
+
+set(ONECLIENT_SOURCES
+    modplatform/oneclient/OneClientBundles.h
+    modplatform/oneclient/OneClientBundles.cpp
+    modplatform/oneclient/OneClientInstanceCreationTask.h
+    modplatform/oneclient/OneClientInstanceCreationTask.cpp
 )
 
 set(ATLAUNCHER_SOURCES
@@ -758,6 +770,7 @@ set(LOGIC_SOURCES
     ${MODRINTH_SOURCES}
     ${PACKWIZ_SOURCES}
     ${TECHNIC_SOURCES}
+    ${ONECLIENT_SOURCES}
     ${ATLAUNCHER_SOURCES}
 )
 
@@ -1016,6 +1029,9 @@ SET(LAUNCHER_SOURCES
     ui/pages/modplatform/technic/TechnicModel.h
     ui/pages/modplatform/technic/TechnicPage.cpp
     ui/pages/modplatform/technic/TechnicPage.h
+
+    ui/pages/modplatform/oneclient/OneClientPage.cpp
+    ui/pages/modplatform/oneclient/OneClientPage.h
 
     ui/pages/modplatform/ImportPage.cpp
     ui/pages/modplatform/ImportPage.h
